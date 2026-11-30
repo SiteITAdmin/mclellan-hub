@@ -6,13 +6,14 @@
   <div class="panel s8">
     <div class="panel-head"><h2>Waiting for you</h2><span class="chip"><%= chats.waiting.length %></span></div>
     <% if (!chats.waiting.length) { %><div class="empty">No new chats. A chat appears here the first time a message arrives in it.</div><% } %>
+    <% if (chats.waiting.length) { %><div class="rows">
     <% for (const c of chats.waiting) { %>
-      <div class="rowcard">
+      <div class="rowcard wa-row wa-waiting">
         <div class="main">
           <div class="what"><%= c.is_self ? 'You (notes to yourself)' : (c.name || c.peer_phone || 'Unnamed chat') %></div>
           <div class="meta"><%= c.is_self ? 'Your own chat: messages become notes' : c.is_group ? 'Group' : (c.peer_phone || 'Direct message') %> · last active <%= fmt(c.last_seen) %> · <%= c.seen_count %> message<%= c.seen_count === 1 ? '' : 's' %> seen, none stored</div>
         </div>
-        <div class="decide">
+        <div class="wa-actions">
           <form class="inline-form" method="post" action="/crm/whatsapp/chats/<%= encodeURIComponent(c.chat_id) %>">
             <input type="hidden" name="action" value="approve">
             <label class="sr-only" for="sp-<%= c.chat_id %>">Space</label>
@@ -30,6 +31,7 @@
         </div>
       </div>
     <% } %>
+    </div><% } %>
   </div>
   <div class="panel s4">
     <div class="panel-head"><h2>Hermes</h2></div>
@@ -39,7 +41,7 @@
       <p class="subline"><%= hb.sent %> sent to the Hub, <%= hb.failed %> failed since Hermes last started.<% if (hb.last_error) { %> Last problem: <%= hb.last_error %>.<% } %></p>
     <% } %>
     <% if (lastMessage) { %><p class="subline">Last message stored <%= ago(lastMessage) %>.</p><% } %>
-    <form method="post" action="/crm/whatsapp/<%= paused ? 'resume' : 'pause' %>">
+    <form class="wa-hermes-form" method="post" action="/crm/whatsapp/<%= paused ? 'resume' : 'pause' %>">
       <% if (paused) { %><p><span class="pill neg">Paused</span> The Hub is refusing everything from Hermes. Nothing is queued to replay later.</p><% } %>
       <button class="btn small <%= paused ? 'primary' : '' %>" type="submit"><%= paused ? 'Resume capture' : 'Pause capture' %></button>
     </form>
@@ -49,33 +51,42 @@
   <div class="panel s8">
     <div class="panel-head"><h2>Approved</h2><span class="chip"><%= chats.approved.length %></span></div>
     <% if (!chats.approved.length) { %><div class="empty">None yet.</div><% } %>
+    <% if (chats.approved.length) { %><div class="rows">
     <% for (const c of chats.approved) { %>
-      <div class="rowcard">
+      <div class="rowcard wa-row">
         <div class="main">
           <div class="what"><%= c.is_self ? 'You (notes to yourself)' : (c.name || c.peer_phone) %></div>
           <div class="meta"><%= c.space === 'work' ? 'Work' : 'Personal' %><%= c.project_name ? ` · ${c.project_name}` : '' %> · <%= c.stored %> stored · last active <%= fmt(c.last_seen) %></div>
         </div>
-        <form class="inline-form" method="post" action="/crm/whatsapp/chats/<%= encodeURIComponent(c.chat_id) %>">
-          <input type="hidden" name="action" value="project">
-          <label class="sr-only" for="cp-<%= c.chat_id %>">Project</label>
-          <select class="select" id="cp-<%= c.chat_id %>" name="project">
-            <option value="">No project</option>
-            <% for (const p of projectsBySpace[c.space] || []) { %><option value="<%= p.id %>" <%= p.id === c.project_id ? 'selected' : '' %>><%= p.name %></option><% } %>
-          </select>
-          <button class="btn small" type="submit">Set</button>
-        </form>
-        <form class="inline-form" method="post" action="/crm/whatsapp/chats/<%= encodeURIComponent(c.chat_id) %>"><input type="hidden" name="action" value="ignore"><button class="btn text small" type="submit">Stop capturing</button></form>
+        <div class="wa-actions">
+          <form class="inline-form" method="post" action="/crm/whatsapp/chats/<%= encodeURIComponent(c.chat_id) %>">
+            <input type="hidden" name="action" value="project">
+            <label class="sr-only" for="cp-<%= c.chat_id %>">Project</label>
+            <select class="select" id="cp-<%= c.chat_id %>" name="project">
+              <option value="">No project</option>
+              <% for (const p of projectsBySpace[c.space] || []) { %><option value="<%= p.id %>" <%= p.id === c.project_id ? 'selected' : '' %>><%= p.name %></option><% } %>
+            </select>
+            <button class="btn small" type="submit">Set</button>
+          </form>
+          <form class="inline-form" method="post" action="/crm/whatsapp/chats/<%= encodeURIComponent(c.chat_id) %>"><input type="hidden" name="action" value="ignore"><button class="btn text small" type="submit">Stop capturing</button></form>
+        </div>
       </div>
     <% } %>
+    </div><% } %>
   </div>
   <div class="panel s4">
     <div class="panel-head"><h2>Ignored</h2><span class="chip"><%= chats.ignored.length %></span></div>
     <% if (!chats.ignored.length) { %><div class="empty">None.</div><% } %>
+    <% if (chats.ignored.length) { %><div class="rows">
     <% for (const c of chats.ignored) { %>
-      <div class="rowcard"><div class="main"><div class="what"><%= c.is_self ? 'You (notes to yourself)' : (c.name || c.peer_phone) %></div></div>
-        <form class="inline-form" method="post" action="/crm/whatsapp/chats/<%= encodeURIComponent(c.chat_id) %>"><input type="hidden" name="action" value="waiting"><button class="btn text small" type="submit">Reconsider</button></form>
+      <div class="rowcard wa-row wa-ignored">
+        <div class="main"><div class="what"><%= c.is_self ? 'You (notes to yourself)' : (c.name || c.peer_phone) %></div></div>
+        <div class="wa-actions">
+          <form class="inline-form" method="post" action="/crm/whatsapp/chats/<%= encodeURIComponent(c.chat_id) %>"><input type="hidden" name="action" value="waiting"><button class="btn text small" type="submit">Reconsider</button></form>
+        </div>
       </div>
     <% } %>
+    </div><% } %>
   </div>
 </section>
 <%- include('_bottom') %>

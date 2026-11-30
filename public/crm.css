@@ -1061,6 +1061,72 @@ body.crm-app .panel .rowcard.task-row {
   align-items: start;
 }
 
+/* WhatsApp chat rows (no leading avatar column, inline project & capture actions) */
+.rowcard.wa-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+}
+.rowcard.wa-row .main {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+.rowcard.wa-row .what {
+  overflow-wrap: anywhere;
+}
+.rowcard.wa-row .meta {
+  white-space: normal;
+  margin-top: 2px;
+}
+.rowcard.wa-row .wa-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  flex: 0 1 auto;
+  max-width: 100%;
+}
+.rowcard.wa-row .wa-actions .inline-form {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+}
+.rowcard.wa-row .select {
+  height: 34px;
+  font-size: 13px;
+  padding: 0 12px;
+  min-width: 0;
+  max-width: 100%;
+}
+.rowcard.wa-row select[name="project"] {
+  width: 190px;
+}
+.rowcard.wa-row.wa-waiting {
+  flex-direction: column;
+  align-items: stretch;
+}
+.rowcard.wa-row.wa-waiting .main {
+  flex: 0 0 auto;
+}
+.rowcard.wa-row.wa-ignored {
+  flex-wrap: nowrap;
+  gap: 12px;
+}
+.rowcard.wa-row.wa-ignored .main {
+  flex: 1 1 auto;
+}
+.rowcard.wa-row.wa-ignored .wa-actions {
+  flex: none;
+}
+.wa-hermes-form {
+  margin-top: 14px;
+}
+
 /* Flattened agenda rows inside Your day */
 body.crm-app .panel .day-row {
   position: relative;
@@ -1509,6 +1575,8 @@ body.crm-app .chip-item {
     grid-template-columns: 38px minmax(0, 1fr);
   }
   body.crm-app .rowcard.owe { grid-template-columns: 32px 1fr 38px; }
+  body.crm-app .rowcard.wa-row .select,
+  body.crm-app .rowcard.wa-row select[name="project"] { font-size: 16px; max-width: 100%; width: auto; flex: 1 1 160px; }
 }
 
 @media print {
