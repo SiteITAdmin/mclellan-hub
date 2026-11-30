@@ -179,3 +179,111 @@ test('ordinary tasks use verified email evidence and stale task revisions cannot
   atoms.applyAtoms(changed.id, [], [ref], [{ id: ref, quote: changed.text, certainty: 'clear' }]);
   assert.equal(tasks.get(t.id).status, 'needsAction');
 });
+
+test('self-addressed Outlook mail is admitted as a Work note preserving blockquotes and embedded headers', () => {
+  const me = config.workAddresses()[0];
+  const raw = [
+    `FROM: ${me}`,
+    `TO: ${me}`,
+    'SUBJECT: Review',
+    `RECEIVED: ${new Date(now() * 1000).toISOString()}`,
+    '',
+    'MESSAGE:',
+    '<html><body><p>Record of work today.</p><blockquote>Key conclusion: Entra configuration is the source of truth.</blockquote><p>From: Colleague<br>Sent: Monday<br>After header detail remains preserved.</p></body></html>',
+  ].join('\n');
+  const parsed = outlook.parseOutlookFile(raw);
+  const res = outlook.admitOutlookEmail(parsed, { fileId: 'self-note-1', fileCreatedAt: now() });
+  assert.equal(res.created, true);
+  assert.equal(res.source.space, 'work');
+  assert.equal(res.source.kind, 'note');
+  assert.equal(res.source.direction, null);
+  assert.equal(res.source.atomise_status, 'pending');
+  assert.equal(crm().prepare('SELECT COUNT(*) AS n FROM source_addresses WHERE source_id = ?').get(res.source.id).n, 0);
+  const prompt = atoms.buildPacket(res.source).userPrompt;
+  assert.match(prompt, /Key conclusion: Entra configuration is the source of truth\./);
+  assert.match(prompt, /After header detail remains preserved\./);
+});
+
+test('self-addressed Outlook Inbox and Sent copies deduplicate across same or separate runs in either order', async () => {
+  const me = config.workAddresses()[0];
+  const baseMs = Date.now() - 10 * 86400 * 1000;
+  const iso = offsetSec => new Date(baseMs + offsetSec * 1000).toISOString();
+  const body = '<html><body><p>Daily Copilot work review covering Conditional Access and Gift Register testing.</p></body></html>';
+  const makeRaw = offsetSec => `FROM: ${me}\nTO: ${me}\nSUBJECT: Today\nRECEIVED: ${iso(offsetSec)}\n\nMESSAGE:\n${body}`;
+
+  // Case 1: Inbox + Sent in the same capture run.
+  setSetting('outlook_cursor', iso(0));
+  setSetting('outlook_sent_cursor', iso(0));
+  const sameRunDrive = { files: {
+    list: async q => ({ data: { files: q.q.includes(config.outlookFolderId())
+      ? [{ id: 'self-inbox-1', name: 'inbox.html', createdTime: iso(10), mimeType: 'text/html' }]
+      : [{ id: 'self-sent-1', name: 'sent.html', createdTime: iso(6), mimeType: 'text/html' }] } }),
+    get: async q => ({ data: makeRaw(q.fileId === 'self-inbox-1' ? 10 : 6) }),
+  } };
+  const r1 = await outlook.runOutlookCapture({ drive: sameRunDrive });
+  assert.equal(r1.admitted, 1);
+  assert.equal(r1.duplicate, 1);
+  assert.equal(crm().prepare("SELECT COUNT(*) AS n FROM sources WHERE origin = 'outlook' AND kind = 'note' AND title = 'Today'").get().n, 1);
+
+  // Case 2: Sent-first in one run, then Inbox in the next run.
+  const body2 = '<html><body><p>Second Copilot review sent first before Inbox delivery arrived.</p></body></html>';
+  const makeRaw2 = offsetSec => `FROM: ${me}\nTO: ${me}\nSUBJECT: Today-Order2\nRECEIVED: ${iso(offsetSec)}\n\nMESSAGE:\n${body2}`;
+  setSetting('outlook_cursor', iso(200));
+  setSetting('outlook_sent_cursor', iso(100));
+  const sentOnlyDrive = { files: {
+    list: async q => ({ data: { files: q.q.includes(config.outlookSentFolderId())
+      ? [{ id: 'self-sent-2', name: 'sent2.html', createdTime: iso(110), mimeType: 'text/html' }]
+      : [] } }),
+    get: async () => ({ data: makeRaw2(110) }),
+  } };
+  const r2 = await outlook.runOutlookCapture({ drive: sentOnlyDrive });
+  assert.equal(r2.admitted, 1);
+  const inboxLaterDrive = { files: {
+    list: async q => ({ data: { files: q.q.includes(config.outlookFolderId())
+      ? [{ id: 'self-inbox-2', name: 'inbox2.html', createdTime: iso(214), mimeType: 'text/html' }]
+      : [] } }),
+    get: async () => ({ data: makeRaw2(114) }),
+  } };
+  const r3 = await outlook.runOutlookCapture({ drive: inboxLaterDrive });
+  assert.equal(r3.admitted, 0);
+  assert.equal(r3.duplicate, 1);
+  assert.equal(crm().prepare("SELECT COUNT(*) AS n FROM sources WHERE origin = 'outlook' AND kind = 'note' AND title = 'Today-Order2'").get().n, 1);
+});
+
+test('self-addressed Outlook notes with the same subject on different days or different bodies stay distinct', () => {
+  const me = config.workAddresses()[0];
+  const day1 = new Date(Date.now() - 2 * 86400 * 1000).toISOString();
+  const day2 = new Date(Date.now() - 1 * 86400 * 1000).toISOString();
+  const a = outlook.admitOutlookEmail(outlook.parseOutlookFile(`FROM: ${me}\nTO: ${me}\nSUBJECT: Review\nRECEIVED: ${day1}\n\nMESSAGE:\n<p>Day one review summary.</p>`), { fileId: 'self-day-1' });
+  const b = outlook.admitOutlookEmail(outlook.parseOutlookFile(`FROM: ${me}\nTO: ${me}\nSUBJECT: Review\nRECEIVED: ${day2}\n\nMESSAGE:\n<p>Day two review summary.</p>`), { fileId: 'self-day-2' });
+  const c = outlook.admitOutlookEmail(outlook.parseOutlookFile(`FROM: ${me}\nTO: ${me}\nSUBJECT: Review\nRECEIVED: ${day2}\n\nMESSAGE:\n<p>Day two afternoon review summary.</p>`), { fileId: 'self-day-2b' });
+  assert.equal(a.created, true);
+  assert.equal(b.created, true);
+  assert.equal(c.created, true);
+  assert.notEqual(a.source.id, b.source.id);
+  assert.notEqual(b.source.id, c.source.id);
+});
+
+test('long self-addressed Outlook notes split past MAX_FRESH and deduplicate Sent copies without extra parts', () => {
+  const me = config.workAddresses()[0];
+  const stamp = new Date(Date.now() - 5 * 86400 * 1000).toISOString();
+  const para = (label, n) => `<p>${label} ${'word '.repeat(n)}end.</p>`;
+  const longHtml = Array.from({ length: 14 }, (_, i) => para(`Section ${i + 1}:`, 420)).join('');
+  const raw = `FROM: ${me}\nTO: ${me}\nSUBJECT: Long Review\nRECEIVED: ${stamp}\n\nMESSAGE:\n<html><body>${longHtml}</body></html>`;
+  const parsed = outlook.parseOutlookFile(raw);
+  assert.ok(parsed.text.length > atoms.MAX_FRESH);
+
+  const first = outlook.admitOutlookEmail(parsed, { fileId: 'self-long-inbox' });
+  assert.equal(first.created, true);
+  assert.ok(first.sources && first.sources.length >= 2);
+  assert.equal(first.sources[0].title, `Long Review (part 1 of ${first.sources.length})`);
+  assert.equal(first.sources[1].title, `Long Review (part 2 of ${first.sources.length})`);
+  assert.ok(first.sources.every(s => s.origin === 'outlook' && s.kind === 'note' && s.space === 'work'));
+
+  const sentStamp = new Date(Date.parse(stamp) - 4000).toISOString();
+  const sentParsed = outlook.parseOutlookFile(`FROM: ${me}\nTO: ${me}\nSUBJECT: Long Review\nRECEIVED: ${sentStamp}\n\nMESSAGE:\n<html><body>${longHtml}</body></html>`);
+  const second = outlook.admitOutlookEmail(sentParsed, { fileId: 'self-long-sent' });
+  assert.equal(second.created, false);
+  assert.equal(second.source.id, first.sources[0].id);
+  assert.equal(crm().prepare("SELECT COUNT(*) AS n FROM sources WHERE origin = 'outlook' AND kind = 'note' AND title LIKE 'Long Review (%'").get().n, first.sources.length);
+});
