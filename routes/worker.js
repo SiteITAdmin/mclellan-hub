@@ -28,6 +28,8 @@ router.post('/api/subscription-agent/worker/claim', requireWorkerAuth, workerLim
       minPriority: req.body?.min_priority ?? null,
       available: req.body?.available ?? null,
       capabilities: Array.isArray(req.body?.capabilities) ? req.body.capabilities : [],
+      onlyWhenPrimarySilentSec: req.body?.only_when_primary_silent_sec ?? null,
+      primaryPrefix: req.body?.primary_prefix || 'mac:',
     }));
   } catch (err) { res.status(500).json({ error: err.message }); }
 });

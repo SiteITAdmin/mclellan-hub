@@ -35,6 +35,8 @@ const ONCE = process.env.SUBSCRIPTION_AGENT_ONCE === '1';
 const WORKER_ID = String(process.env.SUBSCRIPTION_AGENT_WORKER_ID || `${process.platform === 'darwin' ? 'mac' : 'linux'}:${os.hostname()}`).trim();
 const MAX_PRIORITY = Number(process.env.SUBSCRIPTION_AGENT_MAX_PRIORITY) || null;
 const MIN_PRIORITY = Number(process.env.SUBSCRIPTION_AGENT_MIN_PRIORITY) || null;
+const FAILOVER_AFTER_SEC = Number(process.env.SUBSCRIPTION_AGENT_FAILOVER_AFTER_SEC) || null;
+const PRIMARY_PREFIX = String(process.env.SUBSCRIPTION_AGENT_PRIMARY_PREFIX || 'mac:').trim();
 
 async function api(pathname, body) {
   const response = await fetch(`${HUB_URL}${pathname}`, {
@@ -147,6 +149,7 @@ async function tick() {
     limit: 1,
     ...(MAX_PRIORITY ? { max_priority: MAX_PRIORITY } : {}),
     ...(MIN_PRIORITY ? { min_priority: MIN_PRIORITY } : {}),
+    ...(FAILOVER_AFTER_SEC ? { only_when_primary_silent_sec: FAILOVER_AFTER_SEC, primary_prefix: PRIMARY_PREFIX } : {}),
     available: availableRunners(),
     capabilities: ['daft'],
   });
@@ -168,7 +171,11 @@ async function tick() {
 }
 
 async function main() {
-  const scope = MAX_PRIORITY ? ` (priority <= ${MAX_PRIORITY})` : '';
+  const parts = [];
+  if (MIN_PRIORITY) parts.push(`priority >= ${MIN_PRIORITY}`);
+  if (MAX_PRIORITY) parts.push(`priority <= ${MAX_PRIORITY}`);
+  if (FAILOVER_AFTER_SEC) parts.push(`failover after ${FAILOVER_AFTER_SEC}s`);
+  const scope = parts.length ? ` (${parts.join(', ')})` : '';
   console.log(`[subscription-agent-worker] starting ${WORKER_ID}${scope} against ${HUB_URL}`);
   let backoffMs = IDLE_MS;
   for (;;) {

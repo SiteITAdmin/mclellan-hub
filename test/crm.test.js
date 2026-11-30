@@ -1544,3 +1544,58 @@ test('briefing jobs use morning priority 25, cancel() fails only pending jobs, a
   c.prepare("DELETE FROM tasks WHERE id = 't-bg-block'").run();
   c.prepare("DELETE FROM sources WHERE id = 'src-fresh-1'").run();
 });
+
+test('failover worker stands by while a Mac worker is active or mid-job, and takes over priority-50 work when silent', () => {
+  const subJobs = require('../lib/subscription-agent-jobs');
+  const modelRoutes = require('../lib/model-routes');
+  const t0 = Math.floor(Date.now() / 1000);
+  hubDb.hub().prepare('DELETE FROM model_workers').run();
+  hubDb.hub().prepare("DELETE FROM subscription_agent_jobs WHERE dedupe_key LIKE 'test-failover-%'").run();
+
+  const bg1 = subJobs.enqueue({ feature: 'crm_money_mail', dedupeKey: 'test-failover-1', payload: { systemPrompt: 's', userPrompt: 'u' } });
+  const bg2 = subJobs.enqueue({ feature: 'crm_money_mail', dedupeKey: 'test-failover-2', payload: { systemPrompt: 's', userPrompt: 'u' } });
+
+  // 1. Mac worker checked in 30s ago -> failover stays on standby.
+  modelRoutes.seen('mac:douglass-mini.home.arpa', { claude: true }, t0 - 30);
+  const s1 = subJobs.claim({
+    workerId: 'dev-server-failover', minPriority: 31, onlyWhenPrimarySilentSec: 180,
+    available: { claude: true, codex: true, grok: true, antigravity: true }, ts: t0,
+  });
+  assert.strictEqual(s1.standby, true);
+  assert.strictEqual(s1.jobs.length, 0);
+  assert.ok(hubDb.hub().prepare("SELECT 1 FROM model_workers WHERE id = 'dev-server-failover'").get(), 'failover heartbeat still recorded');
+
+  // 2. Mac last polled 240s ago, but holds an active claimed job -> failover still stands by.
+  const macClaim = subJobs.claim({ workerId: 'mac:douglass-mini.home.arpa', minPriority: 31, available: { claude: true }, ts: t0 - 240 });
+  assert.strictEqual(macClaim.jobs.length, 1);
+  assert.strictEqual(macClaim.jobs[0].id, bg1.jobId);
+  const s2 = subJobs.claim({
+    workerId: 'dev-server-failover', minPriority: 31, onlyWhenPrimarySilentSec: 180,
+    available: { claude: true }, ts: t0,
+  });
+  assert.strictEqual(s2.standby, true);
+  assert.strictEqual(s2.jobs.length, 0);
+
+  // 3. Mac finishes/releases and stays silent > 180s -> failover takes over bg2.
+  hubDb.hub().prepare("UPDATE subscription_agent_jobs SET status = 'completed', claim_token = NULL WHERE id = ?").run(bg1.jobId);
+  const s3 = subJobs.claim({
+    workerId: 'dev-server-failover', minPriority: 31, onlyWhenPrimarySilentSec: 180,
+    available: { claude: true }, ts: t0,
+  });
+  assert.strictEqual(s3.standby, undefined);
+  assert.strictEqual(s3.jobs.length, 1);
+  assert.strictEqual(s3.jobs[0].id, bg2.jobId);
+
+  // 4. Mac wakes up and polls -> failover immediately yields back to standby.
+  const bg3 = subJobs.enqueue({ feature: 'crm_money_mail', dedupeKey: 'test-failover-3', payload: { systemPrompt: 's', userPrompt: 'u' } });
+  modelRoutes.seen('mac:douglass-mini.home.arpa', { claude: true }, t0 + 10);
+  const s4 = subJobs.claim({
+    workerId: 'dev-server-failover', minPriority: 31, onlyWhenPrimarySilentSec: 180,
+    available: { claude: true }, ts: t0 + 20,
+  });
+  assert.strictEqual(s4.standby, true);
+  assert.strictEqual(s4.jobs.length, 0);
+  assert.strictEqual(subJobs.getJob(bg3.jobId).status, 'pending');
+
+  hubDb.hub().prepare("DELETE FROM subscription_agent_jobs WHERE dedupe_key LIKE 'test-failover-%'").run();
+});
