@@ -1492,3 +1492,55 @@ test('every CRM screen renders for the signed-in owner', async () => {
     server.close();
   }
 });
+
+test('parseObject and parseModelReply recover the corrected JSON after a model self-correction', () => {
+  const selfCorrected = '{"atoms":[{"statement":"Draft","quote":"3 december"}],"fulfilled":[],"space":"personal"}\n\n'
+    + 'Wait — the second quote contains a casing change I introduced; correcting to verbatim:\n\n'
+    + '{"atoms":[{"statement":"Final","quote":"3 December"}],"fulfilled":[],"space":"personal"}';
+  const reply = atoms.parseModelReply(selfCorrected);
+  assert.strictEqual(reply.atoms[0].statement, 'Final');
+  assert.strictEqual(reply.atoms[0].quote, '3 December');
+  assert.strictEqual(reply.space, 'personal');
+
+  const withUnmatchedQuoteInProse = 'Oops, I forgot a " earlier {"broken": \n{"atoms":[{"statement":"Clean"}],"fulfilled":[]}';
+  assert.strictEqual(atoms.parseModelReply(withUnmatchedQuoteInProse).atoms[0].statement, 'Clean');
+});
+
+test('briefing jobs use morning priority 25, cancel() fails only pending jobs, and a waiting background job does not block fresh sources', async () => {
+  const subJobs = require('../lib/subscription-agent-jobs');
+  assert.strictEqual(subJobs.priorityFor('crm_briefing_themes', {}), 25);
+  assert.strictEqual(subJobs.priorityFor('crm_briefing_search', {}), 25);
+
+  const q1 = subJobs.enqueue({ feature: 'crm_briefing_themes', dedupeKey: 'test-cancel-pending', payload: { systemPrompt: 's', userPrompt: 'u' } });
+  assert.strictEqual(subJobs.cancel(q1.jobId, 'superseded'), true);
+  assert.strictEqual(subJobs.getJob(q1.jobId).status, 'failed');
+  assert.strictEqual(subJobs.cancel(q1.jobId, 'again'), false, 'already-failed job is untouched');
+
+  // Seed a waiting priority-50 task_help row plus a fresh pending source and confirm runAtomiseTick still enqueues the fresh source.
+  const c = crm();
+  const nowSec = Math.floor(Date.now() / 1000);
+  c.prepare("INSERT INTO tasks (id, space, title, origin, minutes, created_at, updated_at) VALUES ('t-bg-block', 'work', 'Background task', 'hub', 30, ?, ?)").run(nowSec, nowSec);
+  c.prepare("UPDATE tasks SET minutes = 30 WHERE minutes IS NULL").run();
+  c.prepare("UPDATE promises SET state = 'kept' WHERE state = 'open'").run();
+  c.prepare("INSERT INTO task_help (task_id, space, task_print, evidence_print, status, job_id, tried_at) VALUES ('t-bg-block', 'work', 'p', 'e', 'waiting', 'bg-job-1', ?)").run(nowSec);
+  c.prepare("INSERT INTO sources (id, space, kind, origin, external_id, title, occurred_at, readable, is_history, atomise_status, text) VALUES ('src-fresh-1', 'personal', 'email', 'gmail', 'ext-fresh-1', 'Fresh mail', ?, 1, 0, 'pending', 'Hello fresh mail')").run(nowSec);
+  c.prepare("UPDATE sources SET atomise_status = 'done' WHERE atomise_status IN ('pending','queued') AND id != 'src-fresh-1'").run();
+
+  const sent = [];
+  const fakeJobs = {
+    getJob: id => (id === 'bg-job-1' ? { id, status: 'pending' } : null),
+    hasHighPriorityPending: () => false,
+    enqueue: arg => { sent.push(arg); return { jobId: `j-${sent.length}` }; },
+  };
+  const tick = await atoms.runAtomiseTick({ jobs: fakeJobs });
+  assert.strictEqual(tick.queued, true, 'fresh source is enqueued even while a priority-50 task_help job waits');
+  assert.strictEqual(sent.length, 1);
+  assert.strictEqual(sent[0].payload.meta.sourceId, 'src-fresh-1');
+  assert.strictEqual(sent[0].payload.meta.isHistory, false);
+  assert.strictEqual(subJobs.priorityFor(sent[0].feature, sent[0].payload), 30);
+
+  // Clean up test rows.
+  c.prepare("DELETE FROM task_help WHERE task_id = 't-bg-block'").run();
+  c.prepare("DELETE FROM tasks WHERE id = 't-bg-block'").run();
+  c.prepare("DELETE FROM sources WHERE id = 'src-fresh-1'").run();
+});

@@ -41,6 +41,7 @@ function fakeJobs() {
     getJob(id) { return jobs.get(id) || null; },
     finish(id, output, meta = { runner: 'claude', model: 'sonnet' }) { Object.assign(jobs.get(id), { status: 'completed', result: { output: typeof output === 'string' ? output : JSON.stringify(output), meta } }); },
     fail(id, error) { Object.assign(jobs.get(id), { status: 'failed', error }); },
+    cancel(id, error) { const j = jobs.get(id); if (j && j.status === 'pending') { j.status = 'failed'; j.error = error; return true; } return false; },
     last() { return enqueued[enqueued.length - 1]; },
   };
 }
@@ -125,7 +126,7 @@ test('items: need a real page, a quote, a date inside 30 days, and must be new',
   assert.equal(why['Seen last week'], 'already reported');
 });
 
-test('a morning end to end: themes, two themes to a search job, nothing private in the search, links back to his work', async () => {
+test('a morning end to end: themes, one theme to a search job, nothing private in the search, links back to his work', async () => {
   work();
   const jobs = fakeJobs();
   assert.equal((await briefing.tick({ jobs, t: T })).started, true);
@@ -143,21 +144,26 @@ test('a morning end to end: themes, two themes to a search job, nothing private 
   const sent = search1.payload.systemPrompt + search1.payload.userPrompt;
   for (const secret of ['Aoife', 'Brennan', 'Northside', 'Departments', 'data transfer', 'pr1', 't1']) assert.ok(!sent.includes(secret), `${secret} must not reach the web step`);
   const asked = JSON.parse(search1.payload.userPrompt);
-  assert.equal(asked.themes.length, 2, 'two themes to a job, so every theme gets its searches');
+  assert.equal(asked.themes.length, 1, 'one theme to a job, so every theme gets its full searches');
   assert.equal(asked.since, '2026-10-18');
   const four = ['a', 'b', 'c', 'd'];
 
-  jobs.finish('job2', { items: [item(), item({ headline: 'Sharing links default changes', source_url: 'https://learn.microsoft.com/sharing-default', published: '2026-11-16', kind: 'change' }),
-    item({ theme: 'SQL Server Extended Security Updates', headline: 'ESU year two pricing published', source_url: 'https://learn.microsoft.com/esu', kind: 'licensing' })],
-    searched: [{ theme: 'SharePoint Online', found: 2, queries: four }, { theme: 'SQL Server Extended Security Updates', found: 1, queries: four }] });
+  jobs.finish('job2', { items: [item(), item({ headline: 'Sharing links default changes', source_url: 'https://learn.microsoft.com/sharing-default', published: '2026-11-16', kind: 'change' })],
+    searched: [{ theme: 'SharePoint Online', found: 2, queries: four }] });
+  await briefing.tick({ jobs, t: T + 200 });
+  assert.deepEqual(JSON.parse(jobs.last().payload.userPrompt).themes.map(x => x.theme), ['SQL Server Extended Security Updates']);
+  jobs.finish('job3', { items: [item({ theme: 'SQL Server Extended Security Updates', headline: 'ESU year two pricing published', source_url: 'https://learn.microsoft.com/esu', kind: 'licensing' })],
+    searched: [{ theme: 'SQL Server Extended Security Updates', found: 1, queries: four }] });
   await briefing.tick({ jobs, t: T + 300 });
-  assert.deepEqual(JSON.parse(jobs.last().payload.userPrompt).themes.map(x => x.theme), ['Microsoft Entra ID', 'Power Automate']);
-  jobs.finish('job3', { items: [], searched: [{ theme: 'Microsoft Entra ID', found: 0, note: 'Checked the Entra blog and release notes; nothing since 10 November.', queries: four },
-    { theme: 'Power Automate', found: 0, note: 'Nothing.', queries: ['power automate news'] }] });
+  assert.deepEqual(JSON.parse(jobs.last().payload.userPrompt).themes.map(x => x.theme), ['Microsoft Entra ID']);
+  jobs.finish('job4', { items: [], searched: [{ theme: 'Microsoft Entra ID', found: 0, note: 'Checked the Entra blog and release notes; nothing since 10 November.', queries: four }] });
+  await briefing.tick({ jobs, t: T + 360 });
+  assert.deepEqual(JSON.parse(jobs.last().payload.userPrompt).themes.map(x => x.theme), ['Power Automate']);
+  jobs.finish('job5', { items: [], searched: [{ theme: 'Power Automate', found: 0, note: 'Nothing.', queries: ['power automate news'] }] });
   await briefing.tick({ jobs, t: T + 400 });
   assert.equal(row().status, 'search', 'the fifth theme still needs its own job');
   assert.equal(JSON.parse(jobs.last().payload.userPrompt).themes.length, 1);
-  jobs.finish('job4', { items: [], searched: [{ theme: 'Microsoft Teams', found: 0, queries: four }] }, { runner: 'grok', model: 'grok-4.7', fallbackFrom: 'claude' });
+  jobs.finish('job6', { items: [], searched: [{ theme: 'Microsoft Teams', found: 0, queries: four }] }, { runner: 'grok', model: 'grok-4.7', fallbackFrom: 'claude' });
   await briefing.tick({ jobs, t: T + 500 });
 
   const b = briefing.today(T + 600);
@@ -337,4 +343,18 @@ test('two briefings running with shallow searches are flagged as not to be trust
   for (const day of ['2026-11-16', '2026-11-17']) c.prepare("INSERT INTO briefings (id, day, trigger, status, themes, raw_count, created_at) VALUES (?, ?, 'auto', 'done', ?, 1, ?)")
     .run(`b-${day}`, day, JSON.stringify([{ norm: 'x', name: 'X', searched: true, shallow: true }]), T);
   assert.match(briefing.health('work', T + 3600).map(h => h.text).join(' '), /fewer searches than it must on two briefings running/);
+});
+
+test('readJson recovers the corrected JSON object after a model self-correction, and stale retries cancel abandoned pending jobs', async () => {
+  const reply = '{"items":[{"headline":"draft"}]}\n\nWait — correcting the quote:\n\n{"items":[{"headline":"final"}],"searched":[{"theme":"X","found":1,"queries":["a","b","c","d"]}]}';
+  const parsed = briefing.readJson(reply, 'items');
+  assert.equal(parsed.items[0].headline, 'final');
+
+  work();
+  const jobs = fakeJobs();
+  await briefing.tick({ jobs, t: T });
+  assert.equal(jobs.getJob('job1').status, 'pending');
+  await briefing.tick({ jobs, t: T + 21 * 60 });
+  assert.equal(jobs.getJob('job1').status, 'failed', 'timed-out pending job is cancelled before the retry is queued');
+  assert.equal(jobs.getJob('job2').status, 'pending');
 });
