@@ -287,3 +287,79 @@ test('long self-addressed Outlook notes split past MAX_FRESH and deduplicate Sen
   assert.equal(second.source.id, first.sources[0].id);
   assert.equal(crm().prepare("SELECT COUNT(*) AS n FROM sources WHERE origin = 'outlook' AND kind = 'note' AND title LIKE 'Long Review (%'").get().n, first.sources.length);
 });
+
+function selfNote(text, subject = 'Review') {
+  const me = config.workAddresses()[0];
+  return outlook.admitOutlookEmail({ from: { email: me, name: 'Douglas' }, to: [{ email: me, name: '' }], cc: [], subject,
+    receivedAt: now(), messageId: `self-${++seq}`, conversationId: '', folder: 'inbox', text }, { fileId: `self-file-${seq}`, fileCreatedAt: now() }).source;
+}
+const row = statement => crm().prepare('SELECT * FROM atoms WHERE statement = ?').get(statement);
+const isRecord = s => crm().prepare('SELECT work_record AS n FROM sources WHERE id = ?').get(s.id).n;
+
+test('only self-addressed notes get the work-record rules, and the reply says what the note is', () => {
+  assert.match(atoms.systemPromptFor(selfNote('We reviewed the widget policy together at length today.')), /work_record/);
+  assert.equal(atoms.systemPromptFor(source('Widget policy attached.')), atoms.SYSTEM_PROMPT);
+  assert.equal(atoms.parseModelReply('{"atoms":[],"work_record":true}').workRecord, true);
+  assert.equal(atoms.parseModelReply('{"atoms":[],"work_record":false}').workRecord, false);
+  assert.equal(atoms.parseModelReply('{"atoms":[]}').workRecord, null);
+});
+
+test('a work record keeps a decision only when its own words say who decided', () => {
+  const s = selfNote('The position we reached was to keep blue widgets. Pat Example decided to retire red widgets in March.');
+  atoms.applyAtoms(s.id, [
+    { statement: 'Copilot recommended keeping blue widgets.', kind: 'decision', confidence: 'high', quote: 'The position we reached was to keep blue widgets.' },
+    { statement: 'Copilot said green widgets were agreed.', kind: 'decision', confidence: 'high', quote: 'keep blue widgets', decided_by: 'Pat Example', decided_quote: 'Pat agreed on green widgets' },
+    { statement: 'Pat Example decided to retire red widgets in March.', kind: 'decision', confidence: 'high', quote: 'Pat Example decided to retire red widgets in March.', decided_by: 'Pat Example', decided_quote: 'Pat Example decided to retire red widgets' },
+  ], [], [], { workRecord: true });
+  assert.equal(isRecord(s), 1);
+  assert.deepEqual([row('Copilot recommended keeping blue widgets.').kind, row('Copilot recommended keeping blue widgets.').confidence], ['fact', 'medium']);
+  assert.equal(row('Copilot said green widgets were agreed.').kind, 'fact');
+  assert.deepEqual([row('Pat Example decided to retire red widgets in March.').kind, row('Pat Example decided to retire red widgets in March.').confidence], ['decision', 'high']);
+});
+
+test('a note in his own words keeps its decisions; a note the reader did not judge is treated as a work record', () => {
+  const own = selfNote('I have decided to move the sprocket launch to May.', 'Sprockets');
+  atoms.applyAtoms(own.id, [{ statement: 'Douglas decided to move the sprocket launch to May.', kind: 'decision', confidence: 'high', quote: 'I have decided to move the sprocket launch to May.' }], [], [], { workRecord: false });
+  assert.equal(isRecord(own), 0);
+  assert.equal(row('Douglas decided to move the sprocket launch to May.').kind, 'decision');
+  const unsaid = selfNote('The sprocket launch should include a pilot group first.', 'Sprocket review');
+  atoms.applyAtoms(unsaid.id, [{ statement: 'The sprocket launch will include a pilot group.', kind: 'decision', confidence: 'high', quote: 'The sprocket launch should include a pilot group first.' }]);
+  assert.equal(isRecord(unsaid), 1);
+  assert.equal(row('The sprocket launch will include a pilot group.').kind, 'fact');
+});
+
+test('a work record never replaces what an email said, but can replace an earlier work record', () => {
+  const mail = source('We agreed that external gadget sharing is blocked.', 'in');
+  atoms.applyAtoms(mail.id, [{ statement: 'External gadget sharing is blocked.', kind: 'decision', confidence: 'high', quote: mail.text }]);
+  const mailAtom = row('External gadget sharing is blocked.').id;
+  const first = selfNote('External gadget sharing should stay usable for partners.');
+  atoms.applyAtoms(first.id, [{ statement: 'Copilot recommended keeping gadget sharing usable.', kind: 'fact', confidence: 'medium', quote: first.text, supersedes: mailAtom }], [mailAtom], [], { workRecord: true });
+  assert.equal(crm().prepare('SELECT status FROM atoms WHERE id = ?').get(mailAtom).status, 'active');
+  const old = row('Copilot recommended keeping gadget sharing usable.').id;
+  const second = selfNote('External gadget sharing should be limited to named partners.');
+  atoms.applyAtoms(second.id, [{ statement: 'Copilot recommended limiting gadget sharing to named partners.', kind: 'fact', confidence: 'medium', quote: second.text, supersedes: old }], [old], [], { workRecord: true });
+  assert.equal(crm().prepare('SELECT status FROM atoms WHERE id = ?').get(old).status, 'superseded');
+});
+
+test('a real decision is not folded into a suggestion from a work record', () => {
+  const s = selfNote('The recommendation was a monthly cog reminder sent to everyone.');
+  atoms.applyAtoms(s.id, [{ statement: 'Copilot recommended a monthly cog reminder.', kind: 'fact', confidence: 'medium', quote: s.text }], [], [], { workRecord: true });
+  const suggestion = row('Copilot recommended a monthly cog reminder.').id;
+  const meeting = sources.admitSource({ space: 'work', kind: 'meeting', origin: 'test', externalId: `meeting-${++seq}`, title: 'Cogs',
+    text: 'Pat: we are going with the monthly cog reminder.', occurredAt: now(), participants: [] }).source;
+  atoms.applyAtoms(meeting.id, [{ statement: 'Pat decided on the monthly cog reminder.', kind: 'decision', confidence: 'high', quote: 'we are going with the monthly cog reminder', same_as: suggestion }], [suggestion]);
+  assert.equal(row('Pat decided on the monthly cog reminder.').kind, 'decision');
+});
+
+test('a work record only suggests that a promise is done, and confirms no request', () => {
+  const out = source('Jane, please send the turbine figures.');
+  const id = atom(out, 'Douglas asked Jane Example to send the turbine figures.', { ...request, action: 'send the turbine figures' });
+  const s = selfNote('Jane Example sent the turbine figures. Jane Example will send the turbine figures.');
+  atoms.applyAtoms(s.id, [{ statement: 'Jane Example will send the turbine figures.', kind: 'promise', confidence: 'high', quote: 'Jane Example will send the turbine figures.', same_as: id,
+    promise: { direction: 'owed_to_me', who: 'Jane Example', action: 'send the turbine figures', is_request: false, certainty: 'clear' } }], [id],
+  [{ id, quote: 'Jane Example sent the turbine figures.', certainty: 'clear' }], { workRecord: true });
+  const p = promises.get(id);
+  assert.equal(p.state, 'open');
+  assert.equal(p.is_request, 1);
+  assert.equal(p.looks_done_source_id, s.id);
+});
