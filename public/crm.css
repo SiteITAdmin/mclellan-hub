@@ -330,6 +330,13 @@ button { font: inherit; color: inherit; }
 .form-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: flex-end; }
 .form-row > .input { flex: 1; }
 .field .input, .field .select { width: 100%; }
+.task-form-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  align-items: start;
+  gap: 12px;
+}
+.task-form-help { color: var(--muted); font-size: 13px; line-height: 1.4; }
 .list { display: flex; flex-direction: column; gap: 8px; }
 .speaker { margin: 0 0 12px; padding: 14px 16px; border: 1px solid var(--row-edge); border-radius: var(--radius-row); background: var(--row); min-width: 0; }
 .speaker legend { padding: 0 6px; font-weight: 600; }

@@ -14,11 +14,18 @@
       <input type="hidden" name="sourceId" value="<%= t.context.sourceId || '' %>">
       <div class="field"><label for="task-title">Task</label><input class="input" id="task-title" name="title" value="<%= t.title %>" maxlength="1024" required></div>
       <div class="field"><label for="task-notes">Context and notes</label><textarea class="textarea" id="task-notes" name="notes" rows="5" maxlength="<%= t.google_id ? 8192 : 7000 %>"><%= t.notes %></textarea></div>
-      <div class="form-row">
-        <div class="field"><label for="task-start">Start date</label><input class="input" id="task-start" type="date" name="start_date" value="<%= t.start_date || '' %>" aria-describedby="task-start-help"><small class="subline" id="task-start-help">Earliest day the Hub can schedule it.</small></div>
-        <div class="field"><label for="task-due">Due date</label><input class="input" id="task-due" type="date" name="due" value="<%= t.due || '' %>"></div>
+      <div class="task-form-pair">
+        <div class="field">
+          <label for="task-start">Start date</label>
+          <input class="input" id="task-start" type="date" name="start_date" value="<%= t.start_date || '' %>" aria-describedby="task-start-help">
+          <small class="task-form-help" id="task-start-help">Earliest day the Hub can schedule it.</small>
+        </div>
+        <div class="field">
+          <label for="task-due">Due date</label>
+          <input class="input" id="task-due" type="date" name="due" value="<%= t.due || '' %>">
+        </div>
       </div>
-      <div class="form-row">
+      <div class="task-form-pair">
         <div class="field"><label for="task-minutes">Time needed</label><select class="select" id="task-minutes" name="minutes"><option value=""><%= t.minutes && t.minutes_by !== 'you' ? `Hub's guess: ${t.minutes} min` : 'Let the Hub guess' %></option><% for (const m of [15, 30, 45, 60, 90, 120, 180, 240, 360, 480]) { %><option value="<%= m %>" <%= t.minutes_by === 'you' && Number(t.minutes) === m ? 'selected' : '' %>><%= m < 60 ? `${m} min` : `${m / 60} h` %></option><% } %></select></div>
         <div class="field"><label for="task-status">Status</label><select class="select" name="status" id="task-status"><option value="needsAction" <%= t.status === 'needsAction' ? 'selected' : '' %>>Open</option><option value="completed" <%= t.status === 'completed' ? 'selected' : '' %>>Completed</option></select></div></div>
       <% for (const [key, label] of [['personId','Person'],['orgId','Organisation'],['projectId','Project']]) { %>
