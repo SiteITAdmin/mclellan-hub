@@ -28,7 +28,8 @@
   <nav class="task-tabs" aria-label="Task filter">
     <a href="<%= qs({ status: 'needsAction', filter: '' }) %>" <%- status === 'needsAction' && !filter ? 'aria-current="page"' : '' %>>Open</a>
     <a href="<%= qs({ status: 'needsAction', filter: 'overdue' }) %>" <%- status === 'needsAction' && filter === 'overdue' ? 'aria-current="page"' : '' %>>Due / Overdue<% if (reviewCounts.late) { %> (<%= reviewCounts.late %>)<% } %></a>
-    <a href="<%= qs({ status: 'needsAction', filter: 'undated' }) %>" <%- status === 'needsAction' && filter === 'undated' ? 'aria-current="page"' : '' %>>No date<% if (reviewCounts.undated) { %> (<%= reviewCounts.undated %>)<% } %></a>
+    <a href="<%= qs({ status: 'needsAction', filter: 'undated' }) %>" <%- status === 'needsAction' && filter === 'undated' ? 'aria-current="page"' : '' %>>No due date<% if (reviewCounts.undated) { %> (<%= reviewCounts.undated %>)<% } %></a>
+    <a href="<%= qs({ status: 'needsAction', filter: 'deferred' }) %>" <%- status === 'needsAction' && filter === 'deferred' ? 'aria-current="page"' : '' %>>Starting later</a>
     <a href="<%= qs({ status: 'needsAction', filter: 'meeting' }) %>" <%- status === 'needsAction' && filter === 'meeting' ? 'aria-current="page"' : '' %>>Waiting for meeting</a>
     <a href="<%= qs({ status: 'completed', filter: '' }) %>" <%- status === 'completed' ? 'aria-current="page"' : '' %>>Completed</a>
     <a href="<%= qs({ status: 'deleted', filter: '' }) %>" <%- status === 'deleted' ? 'aria-current="page"' : '' %>>Deleted</a>

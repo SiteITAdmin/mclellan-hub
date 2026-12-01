@@ -225,7 +225,7 @@ test('the review page and Today render the steps, the dates and the follow-ups',
   const render = (file, locals) => ejs.render(fs.readFileSync(path.join(views, file), 'utf8').replace(/<%- include\('_(top|bottom)'\) %>/g, ''), { space: 'work', fmt: String, ago: () => 'now', ...locals }, { filename: path.join(views, file) });
   const list = review.list('work');
   const page = render('tasks-review.ejs', { list, counts: review.counts(list), dates: review.quickDates(), meetingChoices: [], follow: { list: followups.suggested('work'), ...followups.state('work') } });
-  assert.match(page, /2 open · 2 with no date/);
+  assert.match(page, /2 open · 2 with no due date/);
   assert.match(page, new RegExp(`id="t-${draft.id}"`));
   assert.match(page, /Mary Byrne will decide on the quote/);
   assert.match(page, /value="2026-12-02"/);
@@ -233,7 +233,7 @@ test('the review page and Today render the steps, the dates and the follow-ups',
   assert.match(page, /After you finished <a href="\/crm\/work\/tasks\/[^"]+">Send the quote to Mary Byrne/);
   // Each form leads with the button Enter should press.
   for (const form of page.match(/<form method="post" action="\/crm\/work\/tasks\/review"[\s\S]*?<\/form>/g)) {
-    assert.match(form.match(/<button[^>]*value="(\w+)"/)[1], /^(date|done)$/);
+    assert.match(form.match(/<button[^>]*value="(\w+)"/)[1], /^(start|date|done)$/);
   }
   const today = require('../lib/crm/views').today('work');
   assert.equal(today.followups.list.length, 1);

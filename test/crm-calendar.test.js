@@ -136,6 +136,31 @@ test('a block dragged in Google stays where Douglas put it, until he hands it ba
   assert.equal(calendar.blocksFor(t.id)[0].pinned, 0);
 });
 
+test('a start date overrides an earlier pin and a long deferral stays out of the rolling plan', async () => {
+  const task = tasks.create('work', { title: 'Review the figures', due: '2026-11-18' });
+  await calendar.run({ api, at: at(MON, '07:00') });
+  const event = api.rows[0];
+  Object.assign(event, { start: iso(at(MON, '14:00')), end: iso(at(MON, '14:30')) });
+  await calendar.run({ api, at: at(MON, '07:05') });
+  assert.equal(calendar.blocksFor(task.id)[0].pinned, 1);
+
+  tasks.edit(task.id, { start_date: '2026-11-14' });
+  await calendar.run({ api, at: at(MON, '07:10') });
+  assert.equal(clock(Date.parse(event.start.dateTime) / 1000), '2026-11-16 08:00');
+  assert.equal(calendar.blocksFor(task.id)[0].pinned, 0);
+  assert.equal(tasks.get(task.id).due, '2026-11-18');
+
+  tasks.edit(task.id, { start_date: '2027-01-04' });
+  const deferred = await calendar.run({ api, at: at(MON, '07:15') });
+  assert.deepEqual([deferred.blocks, deferred.unplanned, deferred.removed], [0, 0, 1]);
+  assert.deepEqual(api.rows, []);
+  await calendar.run({ api, at: at('2027-01-04', '07:00') });
+  assert.equal(clock(calendar.blocksFor(task.id)[0].start_at), '2027-01-04 08:00');
+
+  tasks.edit(task.id, { start_date: null });
+  assert.equal(clock(calendar.replan(at(MON, '07:20')).blocks[0].start), '2026-11-09 08:00');
+});
+
 test('finishing a task removes its future block; a lost reply is recovered without a second event', async () => {
   const a = tasks.create('work', { title: 'First' });
   await calendar.run({ api, at: at(MON, '07:00') });

@@ -4,9 +4,9 @@
       <button class="task-check<%= task.status === 'completed' ? ' is-done' : '' %>" aria-label="<%= task.status === 'completed' ? 'Reopen' : 'Complete' %> <%= task.title %>"><span aria-hidden="true">✓</span></button>
     </form><% } else { %><span aria-hidden="true">—</span><% } %>
     <div class="main"><a class="what" href="/crm/<%= space %>/tasks/<%= task.id %>"><%= task.title %></a>
-      <div class="meta"><%= [...task.people, ...task.organisations, ...task.projects].map(x => x.name).join(' · ') || 'No context yet' %><% if (task.meeting) { %> · waiting for meeting<% } %></div>
+      <div class="meta"><%= [...task.people, ...task.organisations, ...task.projects].map(x => x.name).join(' · ') || 'No context yet' %><% if (task.meeting) { %> · waiting for meeting<% } %><% if (task.start_date) { %> · Start date <%= task.start_date %><% } %></div>
       <%- include('_help-line', { h: task.help, taskId: task.id }) %>
-      <% if (locals.quickDates && task.status === 'needsAction' && (!task.due || task.due < todayDate)) { %>
+      <% if (locals.quickDates && task.status === 'needsAction' && (task.due ? task.due < todayDate : !(task.start_date > todayDate))) { %>
       <form class="quick-date-row" method="post" action="/crm/<%= space %>/tasks/review" data-async="reload">
         <input type="hidden" name="task" value="<%= task.id %>">
         <input type="hidden" name="revision" value="<%= task.revision %>">

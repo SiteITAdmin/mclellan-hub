@@ -58,6 +58,14 @@ test('a linked task is due after the meeting, planned only after it ends, and fo
   assert.equal(tasks.get(dep.id).due, planner.addDays(WED, 2), 'moved a day: due moves a day');
   assert.ok(blocks(dep.id)[0].start_at >= at(planner.addDays(WED, 1), '11:00'));
 
+  tasks.edit(dep.id, { start_date: WED });
+  calendar.replan();
+  assert.ok(blocks(dep.id)[0].start_at >= at(THU, '11:00'), 'a start date before the meeting still waits for the meeting');
+  const afterMeeting = planner.addDays(THU, 2);
+  tasks.edit(dep.id, { start_date: afterMeeting });
+  calendar.replan();
+  assert.ok(blocks(dep.id)[0].start_at >= planner.epoch(afterMeeting), 'a start date after the meeting still holds the task');
+
   assert.equal(waits.constraints(at(planner.addDays(WED, 1), '11:30')).has(dep.id), false, 'once it has been held the task is free');
   assert.throws(() => waits.link(free.id, 'nope'), /Choose a meeting/);
   meeting('old', 'Last week', planner.addDays(today, -3));

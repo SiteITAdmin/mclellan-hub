@@ -583,7 +583,7 @@ function taskForm(req, res, t, error = null) {
 router.get('/crm/:space/tasks', spaceParam, (req, res) => {
   const space = req.params.space;
   const status = ['completed', 'deleted'].includes(req.query.status) ? req.query.status : 'needsAction';
-  const filter = ['overdue', 'undated', 'meeting'].includes(req.query.filter) ? req.query.filter : '';
+  const filter = ['overdue', 'undated', 'deferred', 'meeting'].includes(req.query.filter) ? req.query.filter : '';
   const q = String(req.query.q || '').trim();
   const projectId = String(req.query.projectId || '').trim();
   const personId = String(req.query.personId || '').trim();
@@ -666,7 +666,7 @@ router.post('/crm/:space/tasks', spaceParam, requireSameOrigin, writeLimiter, (r
     const t = tasks.create(req.params.space, req.body);
     tasks.setMinutes(t.id, req.body.minutes);
     replanned();
-    flash(req, 'Task saved and planned into your calendar.');
+    flash(req, 'Task saved.');
     res.redirect(`/crm/${req.params.space}/tasks/${t.id}`);
   } catch (err) {
     res.status(400);

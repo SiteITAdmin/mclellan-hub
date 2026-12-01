@@ -70,6 +70,26 @@ test('Google imports all pages, including cleared completed tasks, without write
   assert.equal(api.rows.personal[0].title, 'Changed here');
 });
 
+test('a start date is Hub scheduling input and survives Google changes to the task', async () => {
+  const remote = api.add('personal', { title: 'Call when the quote arrives', due: '2027-01-15T00:00:00.000Z' });
+  await run();
+  const [task] = tasks.list('personal');
+  assert.equal(task.start_date, null);
+  for (const invalid of ['2027-02-29', '2027-01-01T00:00:00Z', ['2027-01-01']]) {
+    assert.throws(() => tasks.edit(task.id, { start_date: invalid }), /valid start date/);
+  }
+  const saved = tasks.edit(task.id, { start_date: '2027-01-12', original_start_date: '' });
+  assert.equal(saved.revision, task.revision);
+  assert.equal(saved.source_id, task.source_id);
+  assert.throws(() => tasks.edit(task.id, { start_date: '2027-01-11', original_start_date: '' }), /start date changed/);
+  await run();
+  assert.deepEqual(api.calls, []);
+  Object.assign(remote, api.version({ due: '2027-01-18T00:00:00.000Z' }));
+  await run();
+  assert.equal(tasks.get(task.id).start_date, '2027-01-12');
+  assert.equal(tasks.get(task.id).due, '2027-01-18');
+});
+
 test('independent changes merge; same-field conflict preserves the Hub value for review', async () => {
   const t = tasks.create('work', { title: 'Baseline', notes: 'Original' }); await run();
   const r = api.rows.work[0];
@@ -194,6 +214,26 @@ test('task screens and forms render, enforce space/auth/origin, escape text and 
     assert.equal((await post(`/crm/personal/tasks/${t.id}/complete`, {})).status, 404);
     const bad = await post('/crm/work/tasks', { title: 'Keep my draft', due: 'invalid' }); assert.equal(bad.status, 400); assert.match(await bad.text(), /Keep my draft/);
     assert.equal((await post(`/crm/work/tasks/${t.id}/complete`, { revision: t.revision })).status, 302); assert.equal(tasks.get(t.id).status, 'completed');
+    const planner = require('../lib/crm/planner');
+    const start = planner.addDays(planner.local(db.now()).date, 45);
+    const added = await post('/crm/work/tasks', { title: 'Wait for the workshop', start_date: start });
+    assert.equal(added.status, 302);
+    const taskPage = added.headers.get('location');
+    const id = taskPage.split('/').pop();
+    assert.equal(tasks.get(id).start_date, start);
+    assert.match(await (await fetch(base + taskPage)).text(), new RegExp(`name="start_date" value="${start}"`));
+    assert.match(await (await fetch(base + '/crm/work/tasks?filter=deferred')).text(), /Wait for the workshop/);
+    const taskRow = new RegExp(`class="what" href="${taskPage}"`);
+    assert.doesNotMatch(await (await fetch(base + '/crm/work')).text(), taskRow);
+    assert.match(await (await fetch(base + '/crm/work/tasks/review')).text(), /Clear start date/);
+    assert.equal((await post('/crm/work/tasks/review', { task: id, do: 'clear-start', original_start_date: start })).status, 302);
+    assert.equal(tasks.get(id).start_date, null);
+    assert.match(await (await fetch(base + '/crm/work')).text(), taskRow);
+    assert.equal((await post(taskPage + '/edit', { title: 'Wait for the workshop', start_date: start, original_start_date: '' })).status, 302);
+    assert.equal(tasks.get(id).start_date, start);
+    const later = planner.addDays(start, 7);
+    assert.equal((await post('/crm/work/tasks/review', { task: id, do: 'start', start_date: later, original_start_date: start })).status, 302);
+    assert.equal(tasks.get(id).start_date, later);
   } finally { await new Promise(r => server.close(r)); }
 });
 

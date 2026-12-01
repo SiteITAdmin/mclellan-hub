@@ -216,6 +216,18 @@ test('a job is planned as one sitting under its name, and its steps share that b
   assert.equal(events.some(e => e.extendedProperties.private.hubBlock === jobBlock.id), false, 'the old lead\'s block, not yet started, is removed from Google');
   assert.equal(events.filter(e => e.extendedProperties.private.hubBlock).length, 3, 'the job, the call and the dashboards');
   assert.equal(events.find(e => e.extendedProperties.private.hubBlock === next.id).summary, 'Stop NCHDs editing the draft rosters');
+
+  const fri = planner.addDays(MON, 4);
+  tasks.edit(r.owner.id, { start_date: fri });
+  await calendar.run({ api, at: at(MON, '07:10') });
+  const [deferred] = calendar.blocksFor(r.owner.id);
+  const [stillShared] = calendar.blocksFor(r.members.id);
+  assert.equal(deferred.task_id, r.owner.id);
+  assert.equal(planner.local(deferred.start_at).date, fri);
+  assert.equal(stillShared.id, next.id);
+  assert.equal(planner.local(stillShared.start_at).date, MON);
+  assert.doesNotMatch(events.find(e => e.extendedProperties.private.hubBlock === next.id).description, /Rename NCHD Owner/);
+  assert.equal(events.find(e => e.extendedProperties.private.hubBlock === deferred.id).summary, r.owner.title);
 });
 
 test('lists show a job once with its steps, and the job and task pages render', () => {
