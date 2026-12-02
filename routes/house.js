@@ -229,14 +229,27 @@ router.get(`${BASE}/properties/:id/edit`, (req, res) => {
   show(res, 'property-editor', { ...data, record });
 });
 router.get(`${BASE}/history`, (req, res) => {
+  const data = model('history');
+  const parsePrice = val => (typeof val === 'string' && /^\d+$/.test(val.trim()) ? Number(val.trim()) : null);
+  const allPrices = req.query.allPrices === '1';
+  const explicitPrice = allPrices || Object.hasOwn(req.query, 'minPrice') || Object.hasOwn(req.query, 'maxPrice');
+  const defaultMaxPrice = valuation.defaultHistoryMaxPrice(data.properties);
+  const minPrice = allPrices ? null : parsePrice(req.query.minPrice);
+  const maxPrice = explicitPrice ? (allPrices ? null : parsePrice(req.query.maxPrice)) : defaultMaxPrice;
+  const usingDefaultPriceCap = !explicitPrice && maxPrice != null;
   show(res, 'history', {
-    ...model('history'),
+    ...data,
     counties,
+    defaultMaxPrice,
+    usingDefaultPriceCap,
+    allPrices,
     historyData: valuation.areaHistory({
       county: req.query.county,
       locality: req.query.locality,
       propertyType: req.query.type,
       beds: req.query.beds,
+      minPrice,
+      maxPrice,
     }),
   });
 });

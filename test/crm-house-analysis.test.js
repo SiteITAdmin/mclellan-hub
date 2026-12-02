@@ -757,3 +757,98 @@ test('commute to Beacon Hospital calculates 7am outbound & 4pm return, caches re
     server.close();
   }
 });
+
+test('Daft Sold never falls back to whole-county Dublin, cleans polluted rows, and caps Area History to realistic budget by default', async () => {
+  // 1. fetchSoldArea does not fall back to bare county "dublin" when a locality was specified.
+  assert.deepEqual(daft.slugsFor('Dublin', 'Jobstown', 'Dublin 24'), ['jobstown-dublin', 'dublin-24-dublin', 'dublin-24']);
+  assert.deepEqual(daft.slugsFor('Dublin', 'Swords', ''), ['swords-dublin']);
+  assert.deepEqual(daft.slugsFor('Dublin', '', ''), ['dublin']);
+
+  const seenUrls = [];
+  const makeHtml = items => `<script id="__NEXT_DATA__" type="application/json">${JSON.stringify({ props: { pageProps: { listings: items } } })}</script>`;
+  const fetched = await daft.fetchSoldArea('Dublin', 'Jobstown', {
+    extraLocality: 'Dublin 24',
+    pages: 1,
+    fetcher: async url => {
+      seenUrls.push(url);
+      if (url.includes('jobstown-dublin')) return { ok: true, text: async () => makeHtml([]) };
+      return {
+        ok: true,
+        text: async () => makeHtml([1, 2, 3, 4, 5].map(i => ({
+          listing: { adId: `D24-${i}`, title: `${i} Sundale Close, Dublin 24`, price: '€340,000', soldPrice: '€365,000', soldDate: '10/11/2026', propertySize: '86 m²', numBedrooms: '3 Bed', propertyType: 'Terrace', seoFriendlyPath: `/sold/d24-${i}/D24-${i}` },
+        }))),
+      };
+    },
+  });
+  assert.ok(seenUrls.every(u => !/\/sold-properties\/dublin\?/.test(u)), 'Must never fall back to whole county dublin');
+  assert.equal(fetched.rows.length, 5);
+  assert.ok(fetched.rows.every(r => r.locality === 'Dublin 24'), 'Fallback rows keep the real Dublin 24 label');
+
+  // 2. Startup migration removes previously polluted county-fallback and anomalous rows without touching realistic local rows.
+  const insertRaw = crmDb.crm().prepare(`INSERT INTO house_daft_sold
+    (source_id, county, locality, address, day, sold, asking, beds, baths, area, property_type, ber, seller_agency, seller_key, url, fetched_at)
+    VALUES (@source_id, @county, @locality, @address, @day, @sold, @asking, @beds, @baths, @area, @property_type, @ber, @seller_agency, @seller_key, @url, @fetched_at)`);
+  const seeded = [];
+  for (let i = 1; i <= 8; i++) {
+    seeded.push({ source_id: `sw-${i}`, county: 'Dublin', locality: 'Swords', address: `${i} Holywell Way, Swords, Co. Dublin`, day: '2026-11-10', sold: 375000, asking: 350000, beds: 3, baths: 2, area: 92, property_type: 'Terrace', ber: 'B3', seller_agency: 'Local Agent', seller_key: 'local agent', url: `https://www.daft.ie/sold/sw-${i}/sw-${i}`, fetched_at: T });
+  }
+  seeded.push(
+    { source_id: 'sw-high', county: 'Dublin', locality: 'Swords', address: '12 Broadmeadows, Swords, Co. Dublin', day: '2026-11-11', sold: 620000, asking: 575000, beds: 4, baths: 3, area: 145, property_type: 'Detached', ber: 'B2', seller_agency: 'Upper Tier Agency', seller_key: 'upper tier agency', url: 'https://www.daft.ie/sold/sw-high/sw-high', fetched_at: T },
+    { source_id: 'sw-mansion', county: 'Dublin', locality: 'Swords', address: '18 Highfield Green, Swords, Co. Dublin', day: '2026-11-11', sold: 1120000, asking: 995000, beds: 5, baths: 4, area: 240, property_type: 'Detached', ber: 'B2', seller_agency: 'Local Agent', seller_key: 'local agent', url: 'https://www.daft.ie/sold/sw-mansion/sw-mansion', fetched_at: T },
+    { source_id: 'sw-care', county: 'Dublin', locality: 'Swords', address: 'Praxis Care, Kettles Lane, Swords, Co. Dublin', day: '2026-11-11', sold: 825000, asking: 795000, beds: 5, baths: 4, area: 210, property_type: 'Detached', ber: 'C1', seller_agency: 'Local Agent', seller_key: 'local agent', url: 'https://www.daft.ie/sold/sw-care/sw-care', fetched_at: T },
+    { source_id: 'sw-badgap', county: 'Dublin', locality: 'Swords', address: '9 Odd Sale, Swords, Co. Dublin', day: '2026-11-11', sold: 220000, asking: 315000, beds: 3, baths: 1, area: 85, property_type: 'Semi-D', ber: 'D1', seller_agency: 'Local Agent', seller_key: 'local agent', url: 'https://www.daft.ie/sold/sw-badgap/sw-badgap', fetched_at: T },
+    { source_id: 'bad-1', county: 'Dublin', locality: 'Swords', address: '4 The Rise, Dalkey, Co. Dublin', day: '2026-11-12', sold: 780000, asking: 750000, beds: 4, baths: 3, area: 160, property_type: 'Detached', ber: 'C1', seller_agency: 'Luxury Realty', seller_key: 'luxury realty', url: 'https://www.daft.ie/sold/bad-1/bad-1', fetched_at: T },
+    { source_id: 'bad-2', county: 'Dublin', locality: 'Swords', address: '44 Leeson Park, Dublin 6', day: '2026-11-13', sold: 4600000, asking: 3950000, beds: 4, baths: 4, area: 333, property_type: 'Terrace', ber: 'A1', seller_agency: 'Luxury Realty', seller_key: 'luxury realty', url: 'https://www.daft.ie/sold/bad-2/bad-2', fetched_at: T },
+    { source_id: 'bad-3', county: 'Dublin', locality: 'Swords', address: '41 Victoria Street, Dublin 8', day: '2026-11-14', sold: 680000, asking: 650000, beds: 3, baths: 2, area: 120, property_type: 'Terrace', ber: 'C2', seller_agency: 'Luxury Realty', seller_key: 'luxury realty', url: 'https://www.daft.ie/sold/bad-3/bad-3', fetched_at: T },
+    { source_id: 'bad-4', county: 'Dublin', locality: 'Swords', address: '4 Knockcree, Dublin 18', day: '2026-11-15', sold: 740000, asking: 700000, beds: 4, baths: 3, area: 145, property_type: 'Detached', ber: 'B3', seller_agency: 'Luxury Realty', seller_key: 'luxury realty', url: 'https://www.daft.ie/sold/bad-4/bad-4', fetched_at: T },
+    { source_id: 'bad-5', county: 'Dublin', locality: 'Swords', address: '20 Herbert Place, Dublin 2', day: '2026-11-15', sold: 575000, asking: 595000, beds: 2, baths: 2, area: 75, property_type: 'Apartment', ber: 'C1', seller_agency: 'Luxury Realty', seller_key: 'luxury realty', url: 'https://www.daft.ie/sold/bad-5/bad-5', fetched_at: T },
+  );
+  for (const r of seeded) insertRaw.run(r);
+  crmDb.crm().prepare("DELETE FROM settings WHERE key = 'house_daft_sold_cleaned_v2'").run();
+  crmDb._reset();
+
+  const remaining = crmDb.crm().prepare('SELECT source_id FROM house_daft_sold').all().map(r => r.source_id);
+  assert.ok(remaining.includes('sw-1') && remaining.includes('sw-high'), 'Genuine Swords residential rows remain');
+  assert.ok(!remaining.includes('sw-mansion'), '€1M+ mansion stripped from history & auctioneers');
+  assert.ok(!remaining.includes('sw-care'), 'Non-residential care facility stripped');
+  assert.ok(!remaining.includes('sw-badgap'), 'Broken -30% pairing stripped so auctioneer range stays realistic');
+  assert.ok(!remaining.includes('bad-1') && !remaining.includes('bad-2') && !remaining.includes('bad-3') && !remaining.includes('bad-4') && !remaining.includes('bad-5'), 'County-fallback junk rows removed');
+
+  // New ingests through saveDaftSoldRows also skip anomalous rows.
+  assert.equal(valuation.saveDaftSoldRows([
+    { source_id: 'new-weird', county: 'Dublin', locality: 'Swords', address: 'Praxis Care, Swords', day: '2026-11-16', sold: 825000, asking: 795000, beds: 4, baths: 3, area: 200, property_type: 'Detached', ber: 'C1', lat: null, lng: null, seller_agency: 'Local Agent', url: 'https://www.daft.ie/sold/new-weird/new-weird' },
+  ], T), 0);
+
+  // Estate-agent profile for a €375k property ignores the stripped anomalies and keeps realistic peers.
+  const prof = valuation.sellerProfile({ agency: 'Local Agent', askingPrice: 375000 });
+  assert.equal(prof.pairedCount, 8);
+  assert.ok(Math.abs(prof.minGap - (375000 - 350000) / 350000) < 0.001);
+
+  // 3. Area History defaults to realistic €450,000 cap around tracked €375k properties and supports override.
+  house.saveProperty({ title: '10 Holywell Way, Swords', address: '10 Holywell Way, Swords, Co. Dublin', asking_price: '375000', beds: '3', baths: '2', status: 'researching' });
+  assert.equal(valuation.defaultHistoryMaxPrice(house.dashboard().properties), 450000);
+
+  const app = express();
+  app.set('view engine', 'ejs');
+  app.set('views', path.join(__dirname, '..', 'views'));
+  app.use((req, res, next) => { req.portfolioUser = 'douglas'; req.session = { adminUser: 'douglas' }; next(); });
+  app.use(require('../routes/house'));
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise(r => server.once('listening', r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const defaultHtml = await (await fetch(`${base}/house/history`)).text();
+    assert.match(defaultHtml, /Holywell Way, Swords/);
+    assert.doesNotMatch(defaultHtml, /12 Broadmeadows, Swords/, '€620k sale hidden by default €450k cap');
+    assert.doesNotMatch(defaultHtml, /Upper Tier Agency/, 'Auctioneer table also respects €450k price band');
+    assert.match(defaultHtml, /1 outside this range hidden/);
+    assert.match(defaultHtml, /Show all prices/);
+
+    const allHtml = await (await fetch(`${base}/house/history?allPrices=1`)).text();
+    assert.match(allHtml, /12 Broadmeadows, Swords/, 'Show all prices reveals €620k sale');
+    assert.doesNotMatch(allHtml, /18 Highfield Green/, 'Stripped €1.12M mansion stays out even on Show all prices');
+  } finally {
+    server.closeAllConnections?.();
+    server.close();
+  }
+});

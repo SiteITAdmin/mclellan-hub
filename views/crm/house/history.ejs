@@ -11,12 +11,35 @@
     ['detached', 'Detached'],
     ['bungalow', 'Bungalow'],
   ];
+  const areaParams = extra => {
+    const p = new URLSearchParams();
+    for (const [k, v] of Object.entries(extra)) {
+      if (v !== '' && v != null) p.set(k, String(v));
+    }
+    if (allPrices) p.set('allPrices', '1');
+    else if (!usingDefaultPriceCap) {
+      if (h.minPrice != null) p.set('minPrice', String(h.minPrice));
+      if (h.maxPrice != null) p.set('maxPrice', String(h.maxPrice));
+    }
+    return p.toString();
+  };
+  const showAllParams = new URLSearchParams({
+    ...(h.county ? { county: h.county } : {}),
+    ...(h.locality ? { locality: h.locality } : {}),
+    ...(h.propertyType ? { type: h.propertyType } : {}),
+    ...(h.beds != null ? { beds: String(h.beds) } : {}),
+    allPrices: '1',
+  });
+  const resetParams = new URLSearchParams({
+    ...(h.county ? { county: h.county } : {}),
+    ...(h.locality ? { locality: h.locality } : {}),
+  });
 %>
 <section class="house-section" aria-labelledby="house-history-heading">
   <header class="house-section-head">
     <div>
       <h2 id="house-history-heading">Area sold history</h2>
-      <p class="house-meta">Historical guide built from Daft Sold sales you have refreshed. Load any neighbourhood on demand to see quarterly sale prices, €/m², and how far over or under asking homes went.</p>
+      <p class="house-meta">Historical guide built from Daft Sold sales you have refreshed. Defaults to sales up to <%= cost(defaultMaxPrice) %> so comparisons match your search budget instead of million-euro outliers.</p>
     </div>
   </header>
 
@@ -38,9 +61,10 @@
   <% if (h.areas.length) { %>
     <div class="house-area-pills">
       <span class="house-meta">Cached areas:</span>
-      <a class="house-status" href="<%= base %>/history" data-status="<%= !h.county && !h.locality ? 'approved' : 'pending' %>">All (<%= h.areas.reduce((s, a) => s + a.n, 0) %>)</a>
-      <% for (const area of h.areas.slice(0, 14)) { const active = h.county.toLowerCase() === area.county.toLowerCase() && h.locality.toLowerCase() === area.locality.toLowerCase(); %>
-        <a class="house-status" data-status="<%= active ? 'approved' : 'pending' %>" href="<%= base %>/history?<%= new URLSearchParams({ county: area.county, ...(area.locality ? { locality: area.locality } : {}) }) %>"><%= [area.locality, area.county].filter(Boolean).join(', ') %> (<%= area.n %>)</a>
+      <% const allQs = areaParams({}); %>
+      <a class="house-status" href="<%= base %>/history<%= allQs ? `?${allQs}` : '' %>" data-status="<%= !h.county && !h.locality ? 'approved' : 'pending' %>">All (<%= h.areas.reduce((s, a) => s + a.n, 0) %>)</a>
+      <% for (const area of h.areas.slice(0, 14)) { const active = h.county.toLowerCase() === area.county.toLowerCase() && h.locality.toLowerCase() === area.locality.toLowerCase(); const qs = areaParams({ county: area.county, ...(area.locality ? { locality: area.locality } : {}) }); %>
+        <a class="house-status" data-status="<%= active ? 'approved' : 'pending' %>" href="<%= base %>/history<%= qs ? `?${qs}` : '' %>"><%= [area.locality, area.county].filter(Boolean).join(', ') %> (<%= area.n %>)</a>
       <% } %>
     </div>
   <% } %>
@@ -48,6 +72,12 @@
   <form class="house-filters" method="get" action="<%= base %>/history" style="margin-top:12px">
     <% if (h.county) { %><input type="hidden" name="county" value="<%= h.county %>"><% } %>
     <% if (h.locality) { %><input type="hidden" name="locality" value="<%= h.locality %>"><% } %>
+    <label>Min sold (€)
+      <input type="number" class="input house-num-filter" name="minPrice" value="<%= h.minPrice ?? '' %>" min="0" step="25000" inputmode="numeric" placeholder="e.g. 250000">
+    </label>
+    <label>Max sold (€)
+      <input type="number" class="input house-num-filter" name="maxPrice" value="<%= h.maxPrice ?? '' %>" min="0" step="25000" inputmode="numeric" placeholder="e.g. 450000">
+    </label>
     <label>Property type
       <select class="input" name="type">
         <% for (const [val, lbl] of TYPES) { %><option value="<%= val %>" <% if (h.propertyType === val) { %>selected<% } %>><%= lbl %></option><% } %>
@@ -60,8 +90,14 @@
       </select>
     </label>
     <button class="btn" type="submit">Filter</button>
-    <% if (h.propertyType || h.beds != null) { %><a class="btn text small" href="<%= base %>/history?<%= new URLSearchParams({ ...(h.county ? { county: h.county } : {}), ...(h.locality ? { locality: h.locality } : {}) }) %>">Clear filters</a><% } %>
+    <% if (h.propertyType || h.beds != null || !usingDefaultPriceCap) { %><a class="btn text small" href="<%= base %>/history<%= resetParams.toString() ? `?${resetParams}` : '' %>">Reset to ≤ <%= cost(defaultMaxPrice) %></a><% } %>
   </form>
+  <% if (h.hiddenByPrice > 0) { %>
+    <p class="house-meta" style="margin-top:8px">
+      Showing sales <%= h.minPrice != null && h.maxPrice != null ? `from ${cost(h.minPrice)} to ${cost(h.maxPrice)}` : h.maxPrice != null ? `up to ${cost(h.maxPrice)}` : `from ${cost(h.minPrice)}` %> (<%= h.hiddenByPrice %> outside this range hidden).
+      <a class="house-inline" href="<%= base %>/history?<%= showAllParams %>">Show all prices</a>
+    </p>
+  <% } %>
 </section>
 
 <% if (!h.count) { %>
