@@ -13,6 +13,7 @@ const moneyRouter = require('./routes/money');
 const houseRouter = require('./routes/house');
 const workerRouter = require('./routes/worker');
 const crmRouter = require('./routes/crm');
+const booxAppRouter = require('./routes/boox-app');
 const homeRouter = require('./routes/home');
 const modelsRouter = require('./routes/models');
 const whatsappCaptureRouter = require('./routes/whatsapp-capture');
@@ -98,6 +99,7 @@ function portfolioHost(req, res, next, user) {
     if (req.path === '/home') return homeRouter(req, res, next);
     if (req.path === '/models') return modelsRouter(req, res, next);
     if (req.path === '/crm' || req.path.startsWith('/crm/')) return crmRouter(req, res, next);
+    if (req.path.startsWith('/api/crm/boox/')) return booxAppRouter(req, res, next);
     if (req.path.startsWith('/api/crm/imessage/')) return imessageCaptureRouter(req, res, next);
     if (req.path.startsWith('/api/crm/whatsapp/')) return whatsappCaptureRouter(req, res, next);
   }
