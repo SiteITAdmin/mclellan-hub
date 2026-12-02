@@ -21,6 +21,22 @@ cd boox-app
 
 Android requires the update to use the same signing key as the app already
 installed. The development install on the BOOX used the Mac's Android debug
-keystore. Sign with that key before installing over that copy. An in-place
-update preserves the paired token and offline cache. The existing app can
-refresh through the restored API before the tablet receives the update.
+keystore. On that Mac, with the BOOX connected over USB, sign and install the
+APK from the shared checkout. The signing key stays on the Mac.
+
+```sh
+(
+  set -e
+  cd ~/Projects/mclellan-hub
+  sdk="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
+  signing_dir="$(mktemp -d)"
+  trap 'rm -rf "$signing_dir"' EXIT
+  "$sdk/build-tools/34.0.0/apksigner" sign --ks "$HOME/.android/debug.keystore" \
+    --ks-key-alias androiddebugkey --ks-pass pass:android \
+    --out "$signing_dir/boox.apk" boox-app/app/build/outputs/apk/debug/app-debug.apk
+  "$sdk/platform-tools/adb" install -r "$signing_dir/boox.apk"
+)
+```
+
+An in-place update preserves the paired token and offline cache. The existing
+app can refresh through the restored API before the tablet receives the update.
