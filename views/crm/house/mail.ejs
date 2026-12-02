@@ -69,7 +69,7 @@
         <% if (listing) { %>
           <p class="house-detail">
             <strong><%= listing.address || listing.title %></strong>
-            <%= [listing.asking_price == null ? '' : cost(listing.asking_price), listing.beds == null ? '' : listing.beds === 0 ? 'Studio' : `${listing.beds} bed`, listing.area == null ? '' : `${listing.area} m²`].filter(Boolean).join(' · ') %>
+            <%= [listing.asking_price == null ? '' : cost(listing.asking_price), listing.beds == null ? '' : listing.beds === 0 ? 'Studio' : `${listing.beds} bed`, listing.baths == null ? '' : `${listing.baths} bath`, listing.area == null ? '' : `${listing.area} m²`].filter(Boolean).join(' · ') %>
           </p>
         <% } %>
         <% if (s.day || s.time || s.amount != null || s.person) { %>

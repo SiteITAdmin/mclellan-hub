@@ -372,3 +372,62 @@ test('house pages and write forms require the signed-in Personal workspace and s
     owner.server.close();
   }
 });
+
+test('Daft alerts extract and save bathroom counts, backfill legacy properties, and flag unpopulated filter exclusions', async () => {
+  const jobs = fakeJobs();
+  const quote = '114 Briarfield Road, Kilbarrack, Dublin 5 €365,000 3 Bed · 2 Bath · 104 m² · Terrace';
+  capture('daft-baths', { body: `${quote}\n${ROWAN}`, links: [ROWAN] });
+  await house.readTick({ jobs, t: T + 60 });
+  // Model omits baths in JSON; groundedListing still extracts verified baths from the verbatim quote.
+  jobs.finish([{
+    kind: 'listing', title: '114 Briarfield Road, Kilbarrack, Dublin 5', status: 'received', quote,
+    listing: { title: '114 Briarfield Road, Kilbarrack, Dublin 5', address: '114 Briarfield Road, Kilbarrack, Dublin 5', url: ROWAN, asking_price: 365000, beds: 3, area: 104 },
+  }]);
+  await house.readTick({ jobs, t: T + 120 });
+
+  const [suggestion] = house.dashboard().suggestions;
+  assert.equal(suggestion.listing.baths, 2);
+  house.accept(suggestion.id);
+  const saved = house.dashboard().properties.find(p => p.url === ROWAN);
+  assert.equal(saved.baths, 2);
+
+  // Legacy property imported before baths extraction: baths is NULL, quote has 3 Bath.
+  const legacy = house.saveProperty({ title: '21 Melville Court, Finglas', address: '21 Melville Court, Finglas, Dublin 11', url: ELM, asking_price: '360000', beds: '3' });
+  assert.equal(legacy.baths, null);
+  db.crm().prepare(`INSERT INTO house_events (id, state, property_id, kind, title, status, quote, occurred_at, updated_at)
+    VALUES ('legacy-evt', 'confirmed', ?, 'listing', 'Daft alert', 'received', ?, ?, ?)`)
+    .run(legacy.id, '21 Melville Court, Finglas, Dublin 11 €360,000 3 Bed · 3 Bath · 92 m²', T, T);
+  // Property with an explicit manual bathroom count must not be overwritten by backfill.
+  const manual = house.saveProperty({ title: '9 Manual Lane', address: '9 Manual Lane, Dublin 4', asking_price: '380000', beds: '2', baths: '1' });
+  db.crm().prepare(`INSERT INTO house_events (id, state, property_id, kind, title, status, quote, occurred_at, updated_at)
+    VALUES ('manual-evt', 'confirmed', ?, 'listing', 'Daft alert', 'received', ?, ?, ?)`)
+    .run(manual.id, '9 Manual Lane, Dublin 4 €380,000 2 Bed · 2 Bath', T, T);
+  // Property with no bath info at all stays NULL.
+  house.saveProperty({ title: 'Unknown Bath House', address: '1 Mystery Road, Dublin 6', asking_price: '350000', beds: '3' });
+
+  // Reopen DB to trigger startup migration backfillHouseBaths.
+  db._reset();
+  const props = house.dashboard().properties;
+  assert.equal(props.find(p => p.id === legacy.id).baths, 3);
+  assert.equal(props.find(p => p.id === manual.id).baths, 1);
+  assert.equal(props.find(p => p.title === 'Unknown Bath House').baths, null);
+
+  const owner = serve();
+  try {
+    const resBaths = await fetch(`${owner.origin}${BASE}/properties?minBaths=2`);
+    assert.equal(resBaths.status, 200);
+    const bathsHtml = await resBaths.text();
+    assert.match(bathsHtml, /114 Briarfield Road/);
+    assert.match(bathsHtml, /21 Melville Court/);
+    assert.doesNotMatch(bathsHtml, /9 Manual Lane/);
+    assert.doesNotMatch(bathsHtml, /Unknown Bath House/);
+    assert.match(bathsHtml, /2 shown · 1 hidden without bathroom count/);
+
+    const resCommute = await fetch(`${owner.origin}${BASE}/properties?maxCommute=30`);
+    assert.equal(resCommute.status, 200);
+    const commuteHtml = await resCommute.text();
+    assert.match(commuteHtml, /0 shown · 4 hidden without commute estimate/);
+  } finally {
+    owner.server.close();
+  }
+});

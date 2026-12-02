@@ -144,26 +144,29 @@ function model(screen, filter = {}) {
   const minBeds = parseFilterInt(filter.minBeds);
   const minBaths = parseFilterInt(filter.minBaths);
   const maxCommute = parseFilterInt(filter.maxCommute);
-  const visibleProperties = data.properties.filter(p => {
+  const matchesFilter = (p, skip = '') => {
     if (stage && p.status !== stage) return false;
-    if (search && ![p.title, p.address, p.area].filter(Boolean).join(' ').toLowerCase().includes(search.toLowerCase())) return false;
+    if (search && ![p.title, p.address, p.seller_agency].filter(Boolean).join(' ').toLowerCase().includes(search.toLowerCase())) return false;
     if (minPrice != null && (p.asking_price == null || p.asking_price < minPrice)) return false;
     if (maxPrice != null && (p.asking_price == null || p.asking_price > maxPrice)) return false;
     if (minBeds != null && (p.beds == null || p.beds < minBeds)) return false;
-    if (minBaths != null && (p.baths == null || p.baths < minBaths)) return false;
-    if (maxCommute != null) {
+    if (skip !== 'baths' && minBaths != null && (p.baths == null || p.baths < minBaths)) return false;
+    if (skip !== 'commute' && maxCommute != null) {
       const amEst = p.commute?.am_max ?? p.commute?.am_min;
       if (amEst == null || amEst > maxCommute) return false;
     }
     return true;
-  });
+  };
+  const visibleProperties = data.properties.filter(p => matchesFilter(p));
+  const hiddenNoBaths = minBaths != null ? data.properties.filter(p => p.baths == null && matchesFilter(p, 'baths')).length : 0;
+  const hiddenNoCommute = maxCommute != null ? data.properties.filter(p => (p.commute?.am_max ?? p.commute?.am_min) == null && matchesFilter(p, 'commute')).length : 0;
   const missingCommuteCount = data.properties.filter(p => !p.commute && (p.address || p.title)).length;
   const comparisonIds = [...new Set([filter.compare].flat().filter(id => propertiesById.has(id)))];
   const comparison = comparisonIds.map(id => propertiesById.get(id));
 
   return {
     ...data, screen, tabs, base: BASE, today, propertiesById, events, archived, activeProperties, viewings, upcoming, offers,
-    nextActions, overdue, checklist, stage, search, minPrice, maxPrice, minBeds, minBaths, maxCommute, missingCommuteCount, visibleProperties, comparison, cost, label, entryDate, gmailUrl: house.getGmailUrl, propertyUrl,
+    nextActions, overdue, checklist, stage, search, minPrice, maxPrice, minBeds, minBaths, maxCommute, hiddenNoBaths, hiddenNoCommute, missingCommuteCount, visibleProperties, comparison, cost, label, entryDate, gmailUrl: house.getGmailUrl, propertyUrl,
     entryUrl, linkUrl, listingLabel, streetViewUrl, commuteDirectionsUrl: commute.directionsUrl, formatCommuteRange: commute.formatRange, workplace: commute.WORKPLACE, newEntry, byDay,
   };
 }

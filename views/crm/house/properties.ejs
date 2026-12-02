@@ -14,7 +14,11 @@
   <header class="house-section-head">
     <div>
       <h2 id="house-properties-heading">Properties</h2>
-      <span class="house-meta"><%= visibleProperties.length %> shown</span>
+      <span class="house-meta"><%= [
+        `${visibleProperties.length} shown`,
+        hiddenNoBaths ? `${hiddenNoBaths} hidden without bathroom count` : '',
+        hiddenNoCommute ? `${hiddenNoCommute} hidden without commute estimate` : '',
+      ].filter(Boolean).join(' · ') %></span>
     </div>
     <% if (missingCommuteCount > 0) { %>
       <form method="post" action="<%= base %>/properties/commutes">
