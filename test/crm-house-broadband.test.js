@@ -14,6 +14,8 @@ process.env.HUB_DB_PATH = path.join(dir, 'hub.db');
 process.env.HUB_DISABLE_JOBS = '1';
 
 const crmDb = require('../lib/crm/db');
+const hubDb = require('../lib/db');
+const subJobs = require('../lib/subscription-agent-jobs');
 const house = require('../lib/crm/house');
 const daft = require('../lib/crm/house/daft');
 const broadband = require('../lib/crm/house/broadband');
@@ -100,6 +102,7 @@ beforeEach(() => {
   broadband._clearCache();
   crmDb._reset();
   fs.rmSync(process.env.CRM_DB_PATH, { force: true });
+  hubDb.hub().prepare('DELETE FROM subscription_agent_jobs').run();
 });
 
 after(() => {
@@ -370,3 +373,56 @@ test('/house property page, properties list filter, comparison table, and Eircod
     await new Promise(resolve => server.close(resolve));
   }
 });
+
+test('Eircode Finder lookups route through eircode-capable Irish home worker and stay invisible to legacy workers', async () => {
+  assert.equal(subJobs.priorityFor('crm_house_eircode'), 12);
+  const prop = house.saveProperty({
+    title: '36 Liscannor Road',
+    address: '36 Liscannor Road, Cabra, Dublin 7',
+    status: 'shortlisted',
+  });
+
+  const pending = broadband.checkForProperty(prop, {
+    useWorker: true,
+    jobs: subJobs,
+    t: T,
+    fetcher: async (url, opts = {}) => {
+      if (url === 'https://productchecker.viatel.com/' && (opts.method || 'GET') === 'GET') return fakeResponse(VIATEL_FORM);
+      if (url === 'https://productchecker.viatel.com/' && opts.method === 'POST') return fakeResponse(VIATEL_FTTH_VM);
+      if (url.includes('connection_type[]=fibre-plus')) return fakeResponse(SWITCHER_FIBRE_PLUS);
+      if (url.includes('connection_type[]=fibre')) return fakeResponse(SWITCHER_FIBRE);
+      throw new Error(`Unexpected URL: ${url}`);
+    },
+  });
+
+  // Legacy worker without "eircode" capability must not claim the Finder job.
+  const legacyClaim = subJobs.claim({ workerId: 'mac:old', limit: 1, capabilities: ['daft'] });
+  assert.equal(legacyClaim.jobs.length, 0);
+
+  // Irish home worker with "eircode" capability claims and completes it.
+  const homeClaim = subJobs.claim({ workerId: 'dev-server-fast', limit: 1, maxPriority: 30, capabilities: ['daft', 'eircode'] });
+  assert.equal(homeClaim.jobs.length, 1);
+  assert.equal(homeClaim.jobs[0].feature, 'crm_house_eircode');
+  assert.equal(homeClaim.jobs[0].payload.task, 'eircode_lookup');
+
+  subJobs.complete({
+    jobId: homeClaim.jobs[0].id,
+    claimToken: homeClaim.jobs[0].claim_token,
+    output: JSON.stringify({
+      status: 'found',
+      eircode: 'D07 C3H9',
+      matched_address: '36 Liscannor Road, Dublin 7, D07 C3H9',
+      lat: 53.368262,
+      lng: -6.298887,
+      source: 'finder.eircode.ie',
+    }),
+    meta: { runner: 'eircode-worker', model: 'http' },
+  });
+
+  const res = await pending;
+  assert.equal(res.status, 'ok');
+  assert.equal(res.eircode, 'D07 C3H9');
+  assert.equal(res.eircode_source, 'finder.eircode.ie');
+  assert.equal(res.tier, 'fibre_2gb');
+});
+

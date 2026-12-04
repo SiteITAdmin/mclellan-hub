@@ -28,6 +28,7 @@ const { runSubscriptionText, availableRunners } = require('../lib/subscription-a
 const { resolveFeatureRunner } = require('../lib/feature-runners');
 const daft = require('../lib/crm/house/daft');
 const houseListing = require('../lib/crm/house/listing');
+const houseBroadband = require('../lib/crm/house/broadband');
 
 // Default 30s idle poll — continuous 5s claims hit the Hub write rate limiter.
 const IDLE_MS = Math.max(5000, Number(process.env.SUBSCRIPTION_AGENT_IDLE_MS) || 30000);
@@ -74,6 +75,21 @@ async function processJob(job) {
     fallbackTo: featureConfig.fallbackTo || null,
     lanes: Array.isArray(p.lanes) ? p.lanes.filter(l => l && LANE_RUNNERS.has(l.runner) && typeof l.model === 'string') : null,
   };
+
+  if (p.task === 'eircode_lookup') {
+    const res = await houseBroadband.lookupEircode(p.address, {
+      lat: p.lat ?? null,
+      lng: p.lng ?? null,
+    });
+    await api('/api/subscription-agent/worker/complete', {
+      job_id: job.id,
+      claim_token: job.claim_token,
+      output: JSON.stringify(res),
+      meta: { runner: 'eircode-worker', model: 'http', status: res.status },
+    });
+    console.log(`[subscription-agent-worker] completed ${job.feature} ${job.id} (eircode_lookup: ${res.status}${res.eircode ? ` ${res.eircode}` : ''})`);
+    return;
+  }
 
   if (p.task === 'daft_sold') {
     const res = await daft.fetchSoldArea(p.county, p.locality, {
@@ -151,7 +167,7 @@ async function tick() {
     ...(MIN_PRIORITY ? { min_priority: MIN_PRIORITY } : {}),
     ...(FAILOVER_AFTER_SEC ? { only_when_primary_silent_sec: FAILOVER_AFTER_SEC, primary_prefix: PRIMARY_PREFIX } : {}),
     available: availableRunners(),
-    capabilities: ['daft'],
+    capabilities: ['daft', 'eircode'],
   });
   const jobs = claimed.jobs || [];
   if (!jobs.length) return false;
