@@ -11,6 +11,7 @@ const house = require('../lib/crm/house');
 const valuation = require('../lib/crm/house/valuation');
 const listing = require('../lib/crm/house/listing');
 const commute = require('../lib/crm/house/commute');
+const broadband = require('../lib/crm/house/broadband');
 const { counties } = require('../lib/crm/house/sales-register');
 
 const router = express.Router();
@@ -144,9 +145,10 @@ function model(screen, filter = {}) {
   const minBeds = parseFilterInt(filter.minBeds);
   const minBaths = parseFilterInt(filter.minBaths);
   const maxCommute = parseFilterInt(filter.maxCommute);
+  const minBroadband = ['full_fibre', 'gigabit'].includes(filter.minBroadband) ? filter.minBroadband : '';
   const matchesFilter = (p, skip = '') => {
     if (stage && p.status !== stage) return false;
-    if (search && ![p.title, p.address, p.seller_agency].filter(Boolean).join(' ').toLowerCase().includes(search.toLowerCase())) return false;
+    if (search && ![p.title, p.address, p.eircode, p.seller_agency].filter(Boolean).join(' ').toLowerCase().includes(search.toLowerCase())) return false;
     if (minPrice != null && (p.asking_price == null || p.asking_price < minPrice)) return false;
     if (maxPrice != null && (p.asking_price == null || p.asking_price > maxPrice)) return false;
     if (minBeds != null && (p.beds == null || p.beds < minBeds)) return false;
@@ -155,19 +157,31 @@ function model(screen, filter = {}) {
       const amEst = p.commute?.am_max ?? p.commute?.am_min;
       if (amEst == null || amEst > maxCommute) return false;
     }
+    if (skip !== 'broadband' && minBroadband) {
+      const bb = p.broadband?.status === 'ok' ? p.broadband : null;
+      if (!bb) return false;
+      if (minBroadband === 'full_fibre' && !bb.full_fibre) return false;
+      if (minBroadband === 'gigabit' && !(bb.full_fibre && (bb.max_speed_mbps || 0) >= 1000)) return false;
+    }
     return true;
   };
   const visibleProperties = data.properties.filter(p => matchesFilter(p));
   const hiddenNoBaths = minBaths != null ? data.properties.filter(p => p.baths == null && matchesFilter(p, 'baths')).length : 0;
   const hiddenNoCommute = maxCommute != null ? data.properties.filter(p => (p.commute?.am_max ?? p.commute?.am_min) == null && matchesFilter(p, 'commute')).length : 0;
+  const hiddenNoBroadband = minBroadband ? data.properties.filter(p => p.broadband?.status !== 'ok' && matchesFilter(p, 'broadband')).length : 0;
   const missingCommuteCount = data.properties.filter(p => !p.commute && (p.address || p.title)).length;
+  const missingBroadbandCount = data.properties.filter(p => p.broadband?.status !== 'ok' && (p.eircode || p.address || p.title)).length;
   const comparisonIds = [...new Set([filter.compare].flat().filter(id => propertiesById.has(id)))];
   const comparison = comparisonIds.map(id => propertiesById.get(id));
 
   return {
     ...data, screen, tabs, base: BASE, today, propertiesById, events, archived, activeProperties, viewings, upcoming, offers,
-    nextActions, overdue, checklist, stage, search, minPrice, maxPrice, minBeds, minBaths, maxCommute, hiddenNoBaths, hiddenNoCommute, missingCommuteCount, visibleProperties, comparison, cost, label, entryDate, gmailUrl: house.getGmailUrl, propertyUrl,
-    entryUrl, linkUrl, listingLabel, streetViewUrl, commuteDirectionsUrl: commute.directionsUrl, formatCommuteRange: commute.formatRange, workplace: commute.WORKPLACE, newEntry, byDay,
+    nextActions, overdue, checklist, stage, search, minPrice, maxPrice, minBeds, minBaths, maxCommute, minBroadband,
+    hiddenNoBaths, hiddenNoCommute, hiddenNoBroadband, missingCommuteCount, missingBroadbandCount,
+    visibleProperties, comparison, cost, label, entryDate, gmailUrl: house.getGmailUrl, propertyUrl,
+    entryUrl, linkUrl, listingLabel, streetViewUrl, commuteDirectionsUrl: commute.directionsUrl, formatCommuteRange: commute.formatRange, workplace: commute.WORKPLACE,
+    formatBroadbandSpeed: broadband.formatSpeed, formatBroadbandPrice: broadband.formatPrice, switcherBroadbandUrl: broadband.switcherUrl, eircodeFinderUrl: broadband.FINDER_URL,
+    newEntry, byDay,
   };
 }
 
@@ -344,6 +358,54 @@ post('/properties/:id/commute', async (req, res) => {
   res.redirect(`${propertyUrl(property.id)}#commute`);
 }, (req, res, message) => {
   showProperty(req, res.status(400), { commuteError: message });
+});
+post('/properties/broadband', async (req, res) => {
+  const missing = house.dashboard().properties
+    .filter(p => p.broadband?.status !== 'ok' && (p.eircode || p.address || p.title))
+    .slice(0, 12);
+  let done = 0;
+  let needsChoice = 0;
+  let failed = 0;
+  for (const p of missing) {
+    try {
+      const r = await broadband.checkForProperty(p);
+      if (r.status === 'needs_eircode') needsChoice += 1;
+      else done += 1;
+    } catch {
+      failed += 1;
+    }
+    if (missing.length > 1) await new Promise(r => setTimeout(r, 400));
+  }
+  if (done) {
+    const extra = [
+      needsChoice ? `${needsChoice} need Eircode selection` : '',
+      failed ? `${failed} could not be checked` : '',
+    ].filter(Boolean).join(', ');
+    flash(req, `Checked broadband availability for ${done} ${done === 1 ? 'property' : 'properties'}${extra ? ` (${extra})` : ''}.`);
+  } else if (needsChoice) {
+    flash(req, `${needsChoice} ${needsChoice === 1 ? 'property matched' : 'properties matched'} multiple Eircodes — open each property to pick the exact address.`);
+  } else if (failed) {
+    flash(req, 'Could not resolve Eircodes or broadband availability for those properties.', 'bad');
+  } else {
+    flash(req, 'All properties already have broadband availability checked.');
+  }
+  res.redirect(`${BASE}/properties`);
+}, (req, res, message) => {
+  flash(req, message, 'bad');
+  res.redirect(`${BASE}/properties`);
+});
+post('/properties/:id/broadband', async (req, res) => {
+  const property = house.dashboard().properties.find(p => p.id === req.params.id);
+  if (!property) return res.status(404).send('Property not found');
+  const result = await broadband.checkForProperty(property, { eircode: req.body.eircode });
+  if (result.status === 'needs_eircode') {
+    flash(req, 'Multiple addresses matched on Eircode Finder — choose the exact one below.');
+  } else {
+    flash(req, `Broadband checked for ${result.eircode}: ${result.tier_label}.`);
+  }
+  res.redirect(`${propertyUrl(property.id)}#broadband`);
+}, (req, res, message) => {
+  showProperty(req, res.status(400), { broadbandError: message });
 });
 post('/properties/:id', saveProperty, propertyFailure);
 

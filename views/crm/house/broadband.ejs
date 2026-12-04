@@ -1,0 +1,128 @@
+<%
+  const bb = p.broadband;
+  const ok = bb && bb.status === 'ok';
+  const needsChoice = bb && bb.status === 'needs_eircode' && Array.isArray(bb.candidates) && bb.candidates.length;
+  const activeEircode = p.eircode || bb?.eircode || '';
+  const tierStatus = ok
+    ? (bb.full_fibre ? 'approved' : bb.tier === 'part_fibre' ? 'submitted' : 'declined')
+    : 'pending';
+  const sourceLabel = {
+    daft: 'From Daft listing',
+    'finder.eircode.ie': 'Found via Eircode Finder',
+    manual: 'Entered manually',
+    saved: 'Saved on property',
+  }[bb?.eircode_source || ''] || '';
+%>
+<section class="house-section" id="broadband" aria-labelledby="house-broadband-heading">
+  <header class="house-section-head">
+    <div>
+      <h2 id="house-broadband-heading">Broadband availability</h2>
+      <p class="house-meta">Finds the Eircode (from the Daft listing or Eircode Finder), checks wholesale fibre availability at that Eircode, and lists matching speeds &amp; prices from Switcher.ie.</p>
+    </div>
+    <div class="house-actions">
+      <form method="post" action="<%= propertyUrl(p.id) %>/broadband#broadband">
+        <button class="btn <%= ok ? '' : 'primary' %>" type="submit"><%= ok ? 'Refresh broadband' : 'Check broadband' %></button>
+      </form>
+    </div>
+  </header>
+
+  <% if (typeof broadbandError !== 'undefined' && broadbandError) { %>
+    <p class="house-valuation-error" role="alert"><%= broadbandError %></p>
+  <% } %>
+
+  <% if (needsChoice) { %>
+    <div class="house-gap-box" role="status">
+      <span class="house-context">Multiple Eircodes matched on Eircode Finder</span>
+      <p>Choose the exact address for this property to check broadband availability:</p>
+      <ul class="house-steps" style="margin-top:8px">
+        <% for (const cand of bb.candidates) { %>
+          <li>
+            <span><strong><%= cand.eircode %></strong> · <%= cand.address %></span>
+            <form method="post" action="<%= propertyUrl(p.id) %>/broadband#broadband">
+              <input type="hidden" name="eircode" value="<%= cand.eircode %>">
+              <button class="btn small primary" type="submit">Use <%= cand.eircode %></button>
+            </form>
+          </li>
+        <% } %>
+      </ul>
+    </div>
+  <% } %>
+
+  <% if (ok) { %>
+    <div class="house-valuation-summary house-valuation-trio">
+      <div>
+        <span class="house-context">Availability &amp; max speed</span>
+        <p class="house-valuation-range"><%= formatBroadbandSpeed(bb.max_speed_mbps) %></p>
+        <p class="house-meta"><span class="house-status" data-status="<%= tierStatus %>"><%= bb.tier_label %></span></p>
+      </div>
+      <div class="house-valuation-mid">
+        <span class="house-context">Switcher.ie from</span>
+        <strong><%= bb.cheapest_monthly_eur != null ? formatBroadbandPrice(bb.cheapest_monthly_eur) : '—' %></strong>
+        <p class="house-meta"><%= bb.cheapest_first_year_eur != null ? `From €${bb.cheapest_first_year_eur.toFixed(0)} in year 1` : 'Open Switcher.ie for live deals' %></p>
+      </div>
+      <div class="house-valuation-mid">
+        <span class="house-context">Eircode &amp; networks</span>
+        <strong><%= bb.eircode || activeEircode || '—' %></strong>
+        <p class="house-meta"><%= [bb.networks?.length ? bb.networks.join(' · ') : 'No fixed network detected', sourceLabel].filter(Boolean).join(' · ') %></p>
+      </div>
+    </div>
+
+    <% if (bb.switcher_error) { %>
+      <p class="house-valuation-error" style="margin-top:12px" role="alert">Switcher.ie package lookup failed: <%= bb.switcher_error %></p>
+    <% } %>
+
+    <% if (bb.plans && bb.plans.length) { %>
+      <div class="house-valuation-comps">
+        <h3>Matching Switcher.ie broadband packages</h3>
+        <div class="house-table-scroll" tabindex="0" role="region" aria-label="Scrollable broadband packages">
+          <table class="house-table">
+            <thead>
+              <tr>
+                <th scope="col">Provider &amp; plan</th>
+                <th scope="col">Speed</th>
+                <th scope="col">Monthly</th>
+                <th scope="col">Contract</th>
+                <th scope="col">1st year</th>
+              </tr>
+            </thead>
+            <tbody>
+              <% for (const plan of bb.plans) { %>
+                <tr>
+                  <td>
+                    <strong><%= plan.provider %></strong>
+                    <div class="house-meta"><%= plan.plan_name %></div>
+                  </td>
+                  <td><%= plan.speed_label %><% if (plan.technology && plan.technology !== plan.speed_label) { %><div class="house-meta"><%= plan.technology %></div><% } %></td>
+                  <td>
+                    <strong><%= plan.monthly_label || formatBroadbandPrice(plan.monthly_eur) %></strong>
+                    <% if (plan.promo_details) { %><div class="house-meta"><%= plan.promo_details %></div><% } %>
+                  </td>
+                  <td><%= plan.contract || '—' %></td>
+                  <td><%= plan.first_year_label || '—' %></td>
+                </tr>
+              <% } %>
+            </tbody>
+          </table>
+        </div>
+        <p class="house-meta" style="margin-top:8px">Line availability checked for <strong><%= bb.eircode %></strong> (<%= bb.networks?.length ? bb.networks.join(', ') : '5G / mobile fallback' %>). Speeds &amp; prices are live from Switcher.ie filtered to networks available at this Eircode; Switcher’s own Eircode box requires browser reCAPTCHA, so use the link below to verify or order directly.</p>
+      </div>
+    <% } else if (!bb.switcher_error) { %>
+      <p class="house-meta" style="margin-top:10px">No matching Switcher.ie packages were returned for this connection type — open Switcher.ie directly below to check options.</p>
+    <% } %>
+  <% } else if (!needsChoice) { %>
+    <p class="house-empty">Click "Check broadband" to find the Eircode (via Daft or Eircode Finder) and check fibre availability, speeds and prices.</p>
+  <% } %>
+
+  <form class="house-filters" style="margin-top:14px;padding-bottom:4px" method="post" action="<%= propertyUrl(p.id) %>/broadband#broadband">
+    <label>Eircode (optional override)
+      <input class="input" type="text" name="eircode" value="<%= activeEircode %>" maxlength="10" placeholder="e.g. D18 AK68" autocomplete="postal-code" style="text-transform:uppercase;width:150px">
+    </label>
+    <button class="btn" type="submit">Check with Eircode</button>
+  </form>
+
+  <div class="house-event-links" style="margin-top:8px">
+    <a class="house-source" href="<%= switcherBroadbandUrl(activeEircode) %>" target="_blank" rel="noopener noreferrer">Check on Switcher.ie ↗</a>
+    <a class="house-source" href="<%= eircodeFinderUrl %>" target="_blank" rel="noopener noreferrer">Eircode Finder ↗</a>
+    <% if (ok && bb.checked_at) { %><span class="house-meta">Checked <%= fmt(bb.checked_at) %></span><% } %>
+  </div>
+</section>

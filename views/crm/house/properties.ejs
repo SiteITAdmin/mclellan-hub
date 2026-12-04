@@ -1,5 +1,5 @@
 <%
-  const hasFilters = Boolean(stage || search || minPrice != null || maxPrice != null || minBeds != null || minBaths != null || maxCommute != null);
+  const hasFilters = Boolean(stage || search || minPrice != null || maxPrice != null || minBeds != null || minBaths != null || maxCommute != null || minBroadband);
   const BATH_BADGE = {
     two_plus_full: { text: '2+ full baths', status: 'approved' },
     one_full_plus_wc: { text: '1 bath + WC only', status: 'declined' },
@@ -18,12 +18,22 @@
         `${visibleProperties.length} shown`,
         hiddenNoBaths ? `${hiddenNoBaths} hidden without bathroom count` : '',
         hiddenNoCommute ? `${hiddenNoCommute} hidden without commute estimate` : '',
+        hiddenNoBroadband ? `${hiddenNoBroadband} hidden without broadband check` : '',
       ].filter(Boolean).join(' · ') %></span>
     </div>
-    <% if (missingCommuteCount > 0) { %>
-      <form method="post" action="<%= base %>/properties/commutes">
-        <button class="btn small" type="submit">Calculate Beacon commutes (<%= missingCommuteCount %>)</button>
-      </form>
+    <% if (missingCommuteCount > 0 || missingBroadbandCount > 0) { %>
+      <div class="house-actions">
+        <% if (missingCommuteCount > 0) { %>
+          <form method="post" action="<%= base %>/properties/commutes">
+            <button class="btn small" type="submit">Calculate Beacon commutes (<%= missingCommuteCount %>)</button>
+          </form>
+        <% } %>
+        <% if (missingBroadbandCount > 0) { %>
+          <form method="post" action="<%= base %>/properties/broadband">
+            <button class="btn small" type="submit">Check broadband (<%= missingBroadbandCount %>)</button>
+          </form>
+        <% } %>
+      </div>
     <% } %>
   </header>
   <form class="house-filters" method="get" action="<%= base %>/properties" role="search" aria-label="Filter properties">
@@ -46,6 +56,11 @@
       <option value="">Any</option>
       <% for (const m of [20, 30, 45, 60]) { %><option value="<%= m %>" <% if (maxCommute === m) { %>selected<% } %>>≤ <%= m %> min</option><% } %>
     </select></label>
+    <label>Broadband <select class="input" name="minBroadband">
+      <option value="">Any</option>
+      <option value="full_fibre" <% if (minBroadband === 'full_fibre') { %>selected<% } %>>Full Fibre (500Mb+)</option>
+      <option value="gigabit" <% if (minBroadband === 'gigabit') { %>selected<% } %>>Gigabit (1Gb+)</option>
+    </select></label>
     <button class="btn" type="submit">Filter</button>
     <% if (hasFilters) { %><a class="house-inline" href="<%= base %>/properties">Clear filters</a><% } %>
   </form>
@@ -66,6 +81,7 @@
       <% if (minBeds != null) { %><input type="hidden" name="minBeds" value="<%= minBeds %>"><% } %>
       <% if (minBaths != null) { %><input type="hidden" name="minBaths" value="<%= minBaths %>"><% } %>
       <% if (maxCommute != null) { %><input type="hidden" name="maxCommute" value="<%= maxCommute %>"><% } %>
+      <% if (minBroadband) { %><input type="hidden" name="minBroadband" value="<%= minBroadband %>"><% } %>
       <% if (visibleProperties.length > 1) { %>
         <div class="house-compare-controls">
           <p class="house-meta">Select two to four properties to compare.</p>
@@ -90,6 +106,11 @@
             <% if (p.seller_agency) { %><p class="house-meta">Agent: <%= p.seller_agency %></p><% } %>
             <% if (p.commute) { %>
               <p class="house-meta">Beacon: <strong>7am <%= formatCommuteRange(p.commute.am_min, p.commute.am_max) %></strong> · 4pm <%= formatCommuteRange(p.commute.pm_min, p.commute.pm_max) %><%= p.commute.distance_km != null ? ` (${p.commute.distance_km} km)` : '' %><%= p.commute.m50_toll ? ' · M50 toll' : '' %></p>
+            <% } %>
+            <% if (p.broadband?.status === 'ok') { %>
+              <p class="house-meta">Broadband: <strong><%= p.broadband.full_fibre ? `Full Fibre ${formatBroadbandSpeed(p.broadband.max_speed_mbps)}` : p.broadband.tier_label %></strong><%= p.broadband.cheapest_monthly_eur != null ? ` · from ${formatBroadbandPrice(p.broadband.cheapest_monthly_eur)}` : '' %><%= p.eircode ? ` (${p.eircode})` : '' %></p>
+            <% } else if (p.eircode) { %>
+              <p class="house-meta">Eircode: <%= p.eircode %></p>
             <% } %>
             <% if (hb || bb) { %>
               <div class="house-area-pills">
@@ -126,12 +147,14 @@
         <% for (const [name, value] of [
           ['Asking price', p => cost(p.asking_price)],
           ['Address', p => p.address],
+          ['Eircode', p => p.eircode],
           ['Bedrooms', p => p.beds === 0 ? 'Studio' : p.beds],
           ['Bathrooms', p => p.baths],
           ['Floor area', p => p.area == null ? null : `${p.area} m²`],
           ['Selling agent', p => p.seller_agency],
           ['7:00 AM → Beacon', p => p.commute ? `${formatCommuteRange(p.commute.am_min, p.commute.am_max)}${p.commute.distance_km != null ? ` (${p.commute.distance_km} km)` : ''}` : null],
           ['4:00 PM ← Beacon', p => p.commute ? formatCommuteRange(p.commute.pm_min, p.commute.pm_max) : null],
+          ['Broadband', p => p.broadband?.status === 'ok' ? `${p.broadband.tier_label}${p.broadband.cheapest_monthly_eur != null ? ` · from ${formatBroadbandPrice(p.broadband.cheapest_monthly_eur)}` : ''}${p.broadband.networks?.length ? ` (${p.broadband.networks.join(', ')})` : ''}` : null],
           ['Stage', p => stages[p.status]],
           ['Next viewing', p => { const e = upcoming.find(v => v.property_id === p.id); return e ? [entryDate(e.day), e.time].filter(Boolean).join(' · ') : null; }],
           ['Latest offer', p => { const e = offers.find(v => v.property_id === p.id); return e ? [e.amount != null ? cost(e.amount) : '', label(e.status)].filter(Boolean).join(' · ') : null; }],
