@@ -24,7 +24,7 @@ const HUB_URL = String(process.env.HUB_URL || '').replace(/\/$/, '');
 const SECRET = String(process.env.SUBSCRIPTION_AGENT_WORKER_SECRET || '').trim();
 if (!HUB_URL || !SECRET) throw new Error('HUB_URL and SUBSCRIPTION_AGENT_WORKER_SECRET are required');
 
-const { runSubscriptionText, availableRunners } = require('../lib/subscription-agent');
+const { runSubscriptionText, availableRunners, runnerHealth } = require('../lib/subscription-agent');
 const { resolveFeatureRunner } = require('../lib/feature-runners');
 const daft = require('../lib/crm/house/daft');
 const houseListing = require('../lib/crm/house/listing');
@@ -60,6 +60,17 @@ const LANE_RUNNERS = new Set(['claude', 'codex', 'grok', 'antigravity']);
 
 async function processJob(job) {
   const p = job.payload || {};
+  // Self-repair: when this machine's copy of the main model cannot run (expired
+  // sign-in, usage limit), offer the job to another worker before using a stand-in.
+  const beforeFallback = async ({ runner, reason }) => {
+    try {
+      const r = await api('/api/subscription-agent/worker/release', { job_id: job.id, claim_token: job.claim_token, worker_id: WORKER_ID, runner, reason });
+      return r.released ? (r.to || true) : false;
+    } catch (err) {
+      console.warn(`[subscription-agent-worker] hand-off of ${job.id} failed: ${err.message}`);
+      return false;
+    }
+  };
   const featureConfig = resolveFeatureRunner(job.feature);
   const config = {
     feature: job.feature,
@@ -109,6 +120,7 @@ async function processJob(job) {
   if (p.task === 'daft_inspect') {
     const res = await houseListing.runDaftInspectTask(p, {
       runModel: ({ systemPrompt, userPrompt, documents }) => runSubscriptionText({
+        beforeFallback,
         feature: 'crm_house_photos',
         systemPrompt,
         userPrompt,
@@ -133,6 +145,7 @@ async function processJob(job) {
   }
 
   const local = await runSubscriptionText({
+    beforeFallback,
     feature: job.feature,
     systemPrompt: p.systemPrompt || p.prompt || '',
     userPrompt: p.userPrompt || p.input || '',
@@ -157,7 +170,9 @@ async function processJob(job) {
       effort: local.effort,
       tier: local.tier,
       durationMs: local.durationMs,
-      ...(local.fallbackFrom ? { fallbackFrom: local.fallbackFrom, fallbackChain: local.fallbackChain } : {}),
+      ...(local.fallbackFrom ? { fallbackFrom: local.fallbackFrom, fallbackChain: local.fallbackChain,
+        fallbackReason: local.fallbackReason, fallbackError: local.fallbackError } : {}),
+      ...(Array.isArray(p.handoffs) && p.handoffs.length ? { handoffs: p.handoffs } : {}),
     },
   });
   console.log(`[subscription-agent-worker] completed ${job.feature} ${job.id} (${local.runner}/${local.model}/${local.effort})`);
@@ -171,6 +186,7 @@ async function tick() {
     ...(MIN_PRIORITY ? { min_priority: MIN_PRIORITY } : {}),
     ...(FAILOVER_AFTER_SEC ? { only_when_primary_silent_sec: FAILOVER_AFTER_SEC, primary_prefix: PRIMARY_PREFIX } : {}),
     available: availableRunners(),
+    health: runnerHealth(),
     capabilities: ['daft', 'eircode'],
   });
   const jobs = claimed.jobs || [];
@@ -179,6 +195,10 @@ async function tick() {
     try {
       await processJob(job);
     } catch (err) {
+      if (err.handedOff) {
+        console.log(`[subscription-agent-worker] ${job.feature} ${job.id} ${err.message}: this machine cannot run its main model right now`);
+        continue;
+      }
       console.error(`[subscription-agent-worker] ${job.id}: ${err.message}`);
       await api('/api/subscription-agent/worker/fail', {
         job_id: job.id,

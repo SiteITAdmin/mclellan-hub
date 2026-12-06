@@ -19,6 +19,7 @@ after(() => { for (const k of keys) original[k] === undefined ? delete process.e
 
 const run = (feature, claude, codex, grok = grokDown, extra = {}) => {
   process.env.CLAUDE_CLI_PATH = claude; process.env.CODEX_CLI_PATH = codex; process.env.GROK_CLI_PATH = grok;
+  agent.resetHealth(); // each call is a separate scenario; the worker's machine-local cool-down is tested in self-repair.test.js
   const f = resolveFeatureRunner(feature);
   return agent.runSubscriptionText({ feature, systemPrompt: 'Reply with JSON.', userPrompt: 'Which lane?', force: true, timeoutMs: 10000, config: { ...f, feature }, ...extra });
 };

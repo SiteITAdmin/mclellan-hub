@@ -30,6 +30,7 @@ router.post('/api/subscription-agent/worker/claim', requireWorkerAuth, workerLim
       capabilities: Array.isArray(req.body?.capabilities) ? req.body.capabilities : [],
       onlyWhenPrimarySilentSec: req.body?.only_when_primary_silent_sec ?? null,
       primaryPrefix: req.body?.primary_prefix || 'mac:',
+      health: req.body?.health && typeof req.body.health === 'object' ? req.body.health : null,
     }));
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
@@ -41,6 +42,21 @@ router.post('/api/subscription-agent/worker/complete', requireWorkerAuth, worker
       claimToken: req.body?.claim_token,
       output: req.body?.output,
       meta: req.body?.meta || null,
+    });
+    if (!result.ok) return res.status(result.status || 400).json(result);
+    res.json(result);
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// Self-repair: give a job back for another machine when this one cannot run its model.
+router.post('/api/subscription-agent/worker/release', requireWorkerAuth, workerLimiter, (req, res) => {
+  try {
+    const result = jobs.release({
+      jobId: req.body?.job_id,
+      claimToken: req.body?.claim_token,
+      workerId: req.body?.worker_id || 'mac',
+      runner: req.body?.runner,
+      reason: req.body?.reason,
     });
     if (!result.ok) return res.status(result.status || 400).json(result);
     res.json(result);
