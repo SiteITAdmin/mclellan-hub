@@ -426,3 +426,20 @@ test('Eircode Finder lookups route through eircode-capable Irish home worker and
   assert.equal(res.tier, 'fibre_2gb');
 });
 
+test('Eircode Finder lookup with no match and no coordinates returns not_found instead of reverse-geocoding null', async () => {
+  const calls = [];
+  const fetcher = async (url) => {
+    calls.push(url);
+    if (url.startsWith('https://api-finder3.eircode.ie/createtoken')) return fakeResponse({ token: 'tok-n' });
+    if (url.startsWith('https://api-finder3.eircode.ie/autocomplete')) return fakeResponse({ options: [] });
+    if (url.startsWith('https://api-finder3.eircode.ie/reversegeocode')) return fakeResponse({ error: 'bad coords' }, { status: 500 });
+    throw new Error(`unexpected ${url}`);
+  };
+  for (const coords of [{}, { lat: null, lng: null }, { lat: '', lng: '' }]) {
+    calls.length = 0;
+    const res = await broadband.lookupEircode('Canal Gardens, Luttrellstown, Dublin 15', { ...coords, fetcher });
+    assert.equal(res.status, 'not_found');
+    assert.match(res.reason, /Enter the Eircode manually/);
+    assert.equal(calls.some(u => u.includes('reversegeocode')), false);
+  }
+});
