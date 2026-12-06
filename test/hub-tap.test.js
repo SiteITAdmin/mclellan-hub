@@ -40,12 +40,51 @@ async function tapWith(hub, opts = {}) {
 
 const quiet = { sock: { user: ME, groupMetadata: async () => ({ subject: 'Dad Information Group' }) }, isGroup: false };
 
-test('tap: nothing is sent before the Hub has answered a heartbeat', async () => {
-  fs.writeFileSync(privateFile, JSON.stringify({ version: 1, contacts: [] }));
-  const hub = fakeHub({ approved: ['353870000001@s.whatsapp.net'] });
+test('tap: nothing is sent before the Hub has answered; what arrived meanwhile goes once it does', async () => {
+  fs.writeFileSync(privateFile, JSON.stringify({ version: 1, contacts: [{ slug: 'x', whatsapp: '+353 87 000 0009' }] }));
+  const hub = fakeHub({ approved: ['353870000001@s.whatsapp.net', '353870000009@s.whatsapp.net'] });
   const tap = await tapWith(hub);
-  assert.equal(await tap.onMessage(dm('353870000001', 'hi'), quiet), 'paused');
+  assert.equal(await tap.onMessage(dm('353870000001', 'Missed while offline'), quiet), 'held');
+  assert.equal(await tap.onMessage(dm('353870000001', 'And this'), quiet), 'held');
+  assert.equal(await tap.onMessage(dm('353870000009', 'Private'), quiet), 'private', 'private contacts are never even held');
   assert.equal(hub.calls.length, 0);
+  await tap.heartbeat(() => 'connected');
+  const sent = hub.calls.filter(c => c.route === '/api/crm/whatsapp/message').map(c => c.body.body);
+  assert.deepEqual(sent, ['Missed while offline', 'And this'], 'released in order after the heartbeat');
+  assert.equal(tap.state.held.length, 0);
+  assert.equal(tap.state.sent, 2);
+  fs.writeFileSync(privateFile, JSON.stringify({ version: 1, contacts: [] }));
+});
+
+test('tap: held messages are dropped if the Hub says capture is paused', async () => {
+  const hub = fakeHub({ approved: ['353870000001@s.whatsapp.net'], paused: true });
+  const tap = await tapWith(hub);
+  assert.equal(await tap.onMessage(dm('353870000001', 'hi'), quiet), 'held');
+  await tap.heartbeat(() => 'connected');
+  assert.equal(hub.calls.filter(c => c.route === '/api/crm/whatsapp/message').length, 0);
+  assert.equal(tap.state.held.length, 0);
+  assert.equal(await tap.onMessage(dm('353870000001', 'later'), quiet), 'paused');
+});
+
+test('tap: a failed heartbeat holds again; the hold is bounded by count and age', async () => {
+  let now = 1_000_000;
+  const hub = fakeHub({ approved: ['353870000001@s.whatsapp.net'] });
+  const tap = await tapWith(hub, { clock: () => now });
+  await tap.heartbeat(() => 'connected');
+  const real = hub.fetchImpl;
+  hub.fetchImpl = async () => { throw new Error('fetch failed'); };
+  const tapDown = await tapWith({ fetchImpl: (...a) => hub.fetchImpl(...a) }, { clock: () => now });
+  await tapDown.heartbeat(() => 'connected');
+  assert.equal(tapDown.state.answered, false);
+  for (let i = 0; i < 501; i += 1) await tapDown.onMessage(dm('353870000001', `n${i}`), quiet);
+  assert.equal(tapDown.state.held.length, 500, 'oldest dropped past 500');
+  assert.match(tapDown.state.lastError, /1 held message\(s\) dropped/);
+  now += 3 * 60 * 60 * 1000;
+  hub.fetchImpl = real;
+  await tapDown.heartbeat(() => 'connected');
+  assert.equal(hub.calls.filter(c => c.route === '/api/crm/whatsapp/message').length, 0, 'held past two hours: not sent');
+  assert.match(tapDown.state.lastError, /too old/);
+  assert.equal(tapDown.state.held.length, 0);
 });
 
 test('tap: approved chats send their words; others only that they exist, at most every 10 minutes', async () => {
@@ -92,6 +131,7 @@ test('tap: a refused or failed send is counted and dropped, never retried', asyn
   hub.fetchImpl = failing.fetchImpl;
   const tap2 = await tapWith(failing);
   tap2.state.paused = false;
+  tap2.state.answered = true;
   tap2.state.approved = new Set(['353870000001@s.whatsapp.net']);
   assert.equal(await tap2.onMessage(dm('353870000001', 'x'), quiet), 'failed');
   assert.equal(tap2.state.failed, 1);

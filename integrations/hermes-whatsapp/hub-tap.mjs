@@ -9,8 +9,13 @@
 //   sent at all.
 // - Only chats Douglas has approved on the Hub are sent with their words.
 //   Any other chat is reported by name only, so it can wait in review.
-// - Nothing is queued or retried: if the Hub refuses or is unreachable, the
-//   message is dropped and counted. The Hub's stop switch means stop.
+// - A refused send is dropped and counted, never retried. The Hub's stop
+//   switch means stop.
+// - Until the Hub has answered a heartbeat (just after the bridge starts, or
+//   after one fails) messages are held in memory, because WhatsApp delivers
+//   everything missed while disconnected in the first seconds after it
+//   reconnects. They go through the normal checks once the Hub answers, and
+//   are dropped if it says capture is paused. The hold is bounded.
 // - A heartbeat every minute tells the Hub Hermes is alive and whether
 //   WhatsApp is connected, and brings back the approved chats and the switch.
 
@@ -22,6 +27,8 @@ const SPOOL = path.join(os.homedir(), '.hermes', 'hub-capture');
 const HEARTBEAT_MS = 60 * 1000;
 const SEEN_REPORT_MS = 10 * 60 * 1000;
 const GROUP_NAME_MS = 6 * 60 * 60 * 1000;
+const MAX_HELD = 500;
+const HELD_MAX_MS = 2 * 60 * 60 * 1000;
 
 export function digits(value) {
   let d = String(value || '').replace(/@.*/, '').replace(/:.*/, '').replace(/\D/g, '');
@@ -68,7 +75,7 @@ export function createHubTap({
   logger = console,
   clock = () => Date.now(),
 } = {}) {
-  const state = { approved: new Set(), selfChatIds: [], paused: true, sent: 0, failed: 0, lastError: '', lastErrorAt: null, blockedPrivate: false };
+  const state = { approved: new Set(), selfChatIds: [], paused: true, answered: false, held: [], sent: 0, failed: 0, lastError: '', lastErrorAt: null, blockedPrivate: false };
   const seenReported = new Map();
   const groupNames = new Map();
   let cfg = null;
@@ -136,12 +143,40 @@ export function createHubTap({
         state.approved = new Set(r.approved || []);
         state.selfChatIds = Array.isArray(r.self_chat_ids) ? r.self_chat_ids : [];
         state.paused = !!r.paused;
+        state.answered = true;
       }
     } catch (err) {
       // Without a fresh answer, assume paused: never send words on stale approval.
       state.paused = true;
+      state.answered = false;
       failed(err);
     }
+    if (state.answered) await releaseHeld();
+  }
+
+  function hold(msg, ctx) {
+    const cutoff = clock() - HELD_MAX_MS;
+    let dropped = 0;
+    while (state.held.length && (state.held.length >= MAX_HELD || state.held[0].at < cutoff)) {
+      state.held.shift();
+      dropped += 1;
+    }
+    if (dropped) failed(new Error(`${dropped} held message(s) dropped waiting for the Hub`));
+    state.held.push({ msg, ctx, at: clock() });
+    return 'held';
+  }
+
+  async function releaseHeld() {
+    const held = state.held.splice(0);
+    if (state.paused) return 0;
+    const cutoff = clock() - HELD_MAX_MS;
+    let released = 0;
+    for (const h of held) {
+      if (h.at < cutoff) { failed(new Error('a held message was too old to send')); continue; }
+      await onMessage(h.msg, h.ctx);
+      released += 1;
+    }
+    return released;
   }
 
   // Reminders the Hub has queued for Douglas's own chat. Nothing is sent to
@@ -230,9 +265,10 @@ export function createHubTap({
       if (msg.key.fromMe && body.startsWith('[Hub] ')) return 'own_reply';
       const numbers = privateList();
       if (!numbers) return 'blocked_private';
-      if (state.paused) return 'paused';
+      if (state.answered && state.paused) return 'paused';
       const d = await describe(msg, ctx);
       if ((d.peer_phone && numbers.has(d.peer_phone)) || (d.sender_phone && numbers.has(d.sender_phone))) return 'private';
+      if (!state.answered) return hold(msg, ctx);
       const sentAt = Number(msg.messageTimestamp?.low ?? msg.messageTimestamp) || Math.floor(clock() / 1000);
       if (state.approved.has(d.chat_id)) {
         if (!body) return 'no_text';
