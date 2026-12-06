@@ -431,3 +431,37 @@ test('Daft alerts extract and save bathroom counts, backfill legacy properties, 
     owner.server.close();
   }
 });
+
+test('new development schemes are never stored, while a single unit in a scheme and price drops still are', async () => {
+  const daft = require('../lib/crm/house/daft');
+  const SCHEME = 'https://www.daft.ie/new-home-for-sale/canal-gardens-luttrellstown-dublin-15/6513616';
+  const UNIT = 'https://www.daft.ie/new-home-for-sale/the-coot-3-bedroom-house-canal-gardens-luttrellstown-dublin-15/6541171';
+  assert.equal(daft.isDevelopmentScheme({ url: SCHEME }), true);
+  assert.equal(daft.isDevelopmentScheme({ url: UNIT }), false);
+  assert.equal(daft.isDevelopmentScheme({ url: 'https://www.daft.ie/new-home-for-sale/1-bedroom-apartment-canal-gardens-luttrellstown-dublin-15/6712555' }), false);
+  assert.equal(daft.isDevelopmentScheme({ url: ROWAN }), false);
+  assert.equal(daft.isDevelopmentScheme({ text: 'Canal Gardens, Luttrellstown — From €320,000 — 1, 2, 3 & 4 bed' }), true);
+  assert.equal(daft.isDevelopmentScheme({ text: 'Hampden Hill, Donabate — 3 & 4 bed homes' }), true);
+  assert.equal(daft.isDevelopmentScheme({ text: 'Citywest Park — New homes from €365,000' }), true);
+  assert.equal(daft.isDevelopmentScheme({ text: '6 Rowan Grove, Bray — price reduced from €430,000 to €410,000 — 3 bed, 2 bath' }), false);
+
+  assert.throws(() => house.saveProperty({ title: 'Canal Gardens, Luttrellstown, Dublin 15', url: SCHEME }), /new development scheme/);
+  assert.throws(() => house.saveProperty({ title: 'Canal Gardens — 1, 2, 3 & 4 bed', url: '' }), /new development scheme/);
+  assert.equal(house.dashboard().properties.length, 0);
+  house.saveProperty({ title: 'The Coot, Canal Gardens, Luttrellstown', url: UNIT, asking_price: '550000', beds: '3' });
+  assert.equal(house.dashboard().properties.length, 1, 'a priced unit in a scheme is a real house');
+
+  const jobs = fakeJobs();
+  const schemeQuote = 'Canal Gardens, Luttrellstown, Dublin 15 — From €320,000 — 1, 2, 3 & 4 bed';
+  const houseQuote = '6 Rowan Grove, Bray — 3 beds — €410,000';
+  db.crm().prepare(`INSERT INTO house_mail (gmail_id, subject, sender, occurred_at, body, captured_at) VALUES (?, ?, ?, ?, ?, ?)`)
+    .run('scheme-alert', 'Daft sale alert', 'Daft <alerts@daft.ie>', T, `${schemeQuote}\n${houseQuote}`, T);
+  await house.readTick({ jobs, t: T + 60 });
+  jobs.finish([
+    { kind: 'listing', title: 'Canal Gardens, Luttrellstown, Dublin 15', status: 'received', quote: schemeQuote,
+      listing: { title: 'Canal Gardens, Luttrellstown, Dublin 15', address: 'Canal Gardens, Luttrellstown, Dublin 15', url: '', asking_price: 320000 } },
+    listing('6 Rowan Grove, Bray', '', 410000, houseQuote),
+  ]);
+  await house.readTick({ jobs, t: T + 120 });
+  assert.deepEqual(house.dashboard().suggestions.map(s => s.listing?.title), ['6 Rowan Grove, Bray'], 'the scheme is not suggested');
+});
