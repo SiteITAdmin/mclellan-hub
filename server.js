@@ -84,6 +84,9 @@ app.use(session({
   },
 }));
 
+// Tag the request so model jobs it starts record who started them.
+app.use(require('./lib/job-origin').middleware);
+
 // ── Hostname router ───────────────────────────────────────────────────────────
 // douglas.mclellan.scot: portfolio, its admin, the signed-in landing page, the
 // flight tracker, the personal CRM, and the Mac worker API. nakai.mclellan.scot: portfolio and its admin.

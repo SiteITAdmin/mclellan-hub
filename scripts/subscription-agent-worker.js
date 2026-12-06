@@ -150,6 +150,10 @@ async function processJob(job) {
     meta: {
       runner: local.runner,
       model: local.model,
+      // The exact model that answered (e.g. claude-sonnet-5-5) and its tokens,
+      // as the CLI reported them; `model` stays the alias the Hub asked for.
+      modelId: local.modelId || local.model,
+      usage: local.usage || null,
       effort: local.effort,
       tier: local.tier,
       durationMs: local.durationMs,
