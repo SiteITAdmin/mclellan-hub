@@ -1,378 +1,234 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en-IE">
 <head>
 <meta charset="UTF-8">
-<link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <title>Douglas McLellan</title>
-<link rel="stylesheet" href="/portfolio.css">
+<meta name="description" content="<%= cvDoc.profile[0] %>">
+<meta name="theme-color" content="#0D1B34">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:ital,wdth,wght@0,62..125,300..800;1,62..125,400&display=swap">
+<link rel="stylesheet" href="/douglas.css">
 </head>
 <body>
-
 <%
-  const emailAddress = profile.email || 'douglas@mclellan.scot';
-  const phonePublic = profile.phone_public || '+353 (0) 896003148';
+  const emailAddress = profile.email || cvDoc.email;
+  const phonePublic = profile.phone_public || '';
   const phoneEncoded = phonePublic ? Buffer.from(phonePublic.split('').reverse().join('')).toString('base64') : '';
-  const linkedInUrl = cv.linkedin_url || 'https://www.linkedin.com/in/douglasmclellan';
-  const roleLabel = cv.role_label || 'IT Operations & Microsoft 365 Leader';
-  const heroTitle = cv.hero_title || 'IT Operations & Microsoft 365 Leader.';
-  const credentials = (cv.credentials || '').trim();
-  const tagline = cv.tagline || 'Sole IT administrator for Cricket Ireland across four years — full M365 scope, no team, live international fixtures. Now at Beacon Hospital, and shipping AI-assisted tools alongside.';
-  const visionTitle = cv.vision_title || 'IT Runs Better When Nobody Has to Think About It';
-  const visionBody1 = cv.vision_body1 || 'The organisations I have worked with did not have large IT teams. At Cricket Ireland, I was the only IT person: sole M365 administrator, security lead, support desk, project manager, and vendor liaison across four years. The job was to make everything work reliably and invisibly so that sports administrators, coaches, referees, and volunteers could focus on the actual mission.';
-  const visionBody2 = cv.vision_body2 || 'That constraint is also where I have developed most. Operating alone in a complex environment forces clarity about what to maintain, what to document, and what to actually build. The AI-assisted tools came from the same place: a real need, a specific problem, and practical delivery.';
-  const essayTitle = cv.essay_title || 'The Right Technology for the Organisation You Actually Have';
-  const essayBody = cv.essay_body || 'Not every organisation needs best-of-breed. Most need what is already licensed, configured properly, secured reasonably, and documented well enough that it survives the next person. At Cricket Ireland, that meant inheriting a live M365 tenant with no MFA, no DMARC, no Conditional Access, and no Intune — and working methodically through each layer before adding anything new. Four years later, the handover covered ten formal operational areas: identity, devices, security, systems ownership, match-day technology, hardware, Power Platform, support operations, vendor management, and documentation. Each one written to be re-run without the author present. That is the work I find satisfying.';
-  const stat1Num = cv.stat1_num || '4';
-  const stat1Label = cv.stat1_label || 'Years as sole IT administrator at Cricket Ireland';
-  const stat2Num = cv.stat2_num || '10';
-  const stat2Label = cv.stat2_label || 'Operational areas documented in structured handover';
-  const availabilityStatus = (profile.availability_status || '').trim();
-  const noticePeriod = (profile.available_from || '').trim();
-  const remotePreference = (profile.remote_preference || '').trim();
+  const linkedInUrl = cv.linkedin_url || cvDoc.linkedin;
+  const portraitUrl = cv.portrait_url || '/img/douglas.png';
+  const availability = (profile.availability_status || '').trim();
+  const workPattern = (profile.remote_preference || '').trim();
+  const notice = (profile.available_from || '').trim();
+
+  const FIRST = 1999;
+  const NOW = 2026 + (new Date().getMonth() + 0.5) / 12;
+  const span = NOW - FIRST;
+  const pct = (y) => (((y - FIRST) / span) * 100).toFixed(2);
+  const segments = [
+    ...cvDoc.earlier.map(e => ({ label: `${e.title}, ${e.employer}`, from: e.startYear, to: e.endYear, kind: 'early' })),
+    ...cvDoc.experience.map(j => ({ label: j.employer, from: j.startYear, to: j.endYear || NOW, kind: j.to ? 'it' : 'now' })),
+  ].sort((a, b) => a.from - b.from);
+  const ticks = [1999, 2005, 2010, 2015, 2020];
+  const irelandFrom = cvDoc.experience[cvDoc.experience.length - 1].startYear;
 %>
 
-<!-- Nav -->
-<header class="pf-nav">
-  <div class="pf-nav-inner">
-    <a href="/" class="pf-nav-brand">Douglas McLellan</a>
-    <nav class="pf-nav-links">
-      <a href="#portfolio" class="active" data-nav-section="portfolio">Portfolio</a>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="nav">
+  <div class="nav__inner">
+    <a href="/" class="nav__brand">Douglas McLellan</a>
+    <nav class="nav__links" aria-label="Sections">
       <a href="#experience" data-nav-section="experience">Experience</a>
-      <% if (aiBuildProjects && aiBuildProjects.length) { %>
-      <a href="#ai-builds" data-nav-section="ai-builds">AI Builds</a>
-      <% } %>
-      <a href="#capability" data-nav-section="capability">Capability</a>
+      <a href="#skills" data-nav-section="skills">Skills</a>
+      <a href="#fit" data-nav-section="fit">Fit check</a>
       <a href="#contact" data-nav-section="contact">Contact</a>
     </nav>
-    <div class="pf-nav-right">
-      <button class="pf-theme-btn" id="theme-toggle" aria-label="Toggle dark mode"><span class="material-symbols-outlined" id="theme-icon">dark_mode</span></button>
-      <button class="pf-cta" id="open-chat">Ask About Me</button>
-    </div>
+    <button type="button" class="nav__ask" id="open-chat">Ask about my work</button>
   </div>
 </header>
 
-<!-- Hero -->
-<section class="hero" id="portfolio">
-  <div>
-    <% if (credentials) { %>
-      <span class="hero-credentials"><%= credentials %></span>
-    <% } %>
-    <h1><%= heroTitle %></h1>
-    <p class="tagline"><%= tagline %></p>
-    <div class="hero-actions">
-      <a href="/executive-summary" class="btn-primary">Download Executive Summary PDF</a>
-      <a href="#contact" class="btn-ghost">Contact Douglas</a>
-    </div>
-  </div>
-  <div class="hero-media">
-    <div class="hero-portrait">
-      <% if (cv.portrait_url) { %>
-        <img src="<%= cv.portrait_url %>" alt="Douglas McLellan">
-      <% } else { %>
-        <div class="placeholder">Portrait</div>
-      <% } %>
-    </div>
-    <% if (availabilityStatus || noticePeriod || remotePreference) { %>
-      <div class="hero-profile-details" aria-label="Profile details">
-        <% if (availabilityStatus) { %>
-          <div><span>Availability</span><strong><%= availabilityStatus %></strong></div>
-        <% } %>
-        <% if (noticePeriod) { %>
-          <div><span>Notice period</span><strong><%= noticePeriod %></strong></div>
-        <% } %>
-        <% if (remotePreference) { %>
-          <div><span>Work pattern</span><strong><%= remotePreference %></strong></div>
-        <% } %>
+<main id="main">
+
+  <section class="hero" aria-labelledby="hero-name">
+    <div class="hero__text">
+      <p class="hero__role"><%= cvDoc.title %>, <%= cvDoc.employer %></p>
+      <h1 class="hero__name" id="hero-name"><%= cvDoc.name %></h1>
+      <p class="hero__promise"><%= cvDoc.promise %></p>
+      <div class="hero__actions">
+        <a href="/executive-summary" class="btn btn--primary" download>Download my CV (PDF)</a>
+        <a href="mailto:<%= emailAddress %>" class="btn btn--ghost">Email me</a>
       </div>
-    <% } %>
-  </div>
-</section>
-
-<!-- Candidate Analysis -->
-<section class="candidate-analysis-band" id="candidate-analysis">
-  <div class="section candidate-analysis-shell">
-    <div class="candidate-analysis-copy">
-      <span class="eyebrow">Recruiter tool</span>
-      <h2>Candidate Analysis</h2>
-      <p>Paste a role description to compare it against Douglas's skills, experience, and operating range. The assessment is written for recruiters and hiring managers deciding whether to make contact.</p>
-      <ul class="analysis-points">
-        <li>Highlights the strongest matching strengths and relevant evidence.</li>
-        <li>Calls out gaps or weak spots without overselling.</li>
-        <li>Ends with a practical recommendation on whether Douglas is worth approaching.</li>
-      </ul>
-      <p class="analysis-note">No IP address or other identifying details are stored.</p>
     </div>
-    <div class="candidate-analysis-tool">
-      <label for="jd-input" class="analysis-label">Role description</label>
-      <textarea id="jd-input" placeholder="Paste the job description, brief, or recruiter notes here…" rows="8"></textarea>
-      <div class="candidate-analysis-actions">
-        <button id="analyse-btn">Assess candidate fit</button>
-        <span class="analysis-helper">Built for recruiter-side screening, not candidate self-scoring.</span>
+    <figure class="hero__portrait">
+      <img src="<%= portraitUrl %>" alt="Douglas McLellan outside Beacon Hospital in Dublin" width="800" height="800">
+    </figure>
+
+    <div class="ruler" role="img" aria-label="Career to scale, 1999 to now: Bank of Scotland, Age Scotland, ICAS Foundation, Humanist Society Scotland, Inclusion Scotland, then Liffey Partnership from 2017, Cricket Ireland from 2023 and Beacon Hospital from March 2026.">
+      <p class="ruler__caption">My working life to scale, 1999 to now</p>
+      <div class="ruler__track">
+        <% segments.forEach((s, i) => { %>
+          <span class="ruler__seg ruler__seg--<%= s.kind %>" style="left:<%= pct(s.from) %>%;width:<%= (pct(s.to) - pct(s.from)).toFixed(2) %>%;--i:<%= i %>" title="<%= s.label %>"></span>
+        <% }) %>
       </div>
-      <div id="jd-result" class="jd-result" style="display:none"></div>
+      <div class="ruler__ticks" aria-hidden="true">
+        <% ticks.forEach(t => { %><span style="left:<%= pct(t) %>%"><%= t %></span><% }) %>
+      </div>
+      <div class="ruler__places" aria-hidden="true">
+        <span class="ruler__place" style="left:0;width:<%= pct(2016.8) %>%">Scotland: banking, charities and community development</span>
+        <span class="ruler__place ruler__place--ie" style="left:<%= pct(irelandFrom) %>%;right:0">Ireland: ICT and Microsoft 365</span>
+      </div>
+      <p class="ruler__now" aria-hidden="true">Beacon Hospital, since March 2026</p>
     </div>
-  </div>
-</section>
+  </section>
 
-<!-- Vision band -->
-<section class="vision-band">
-  <div class="vision-inner">
-    <h2 class="vision-title"><%= visionTitle %></h2>
-    <div class="vision-body">
-      <p><%= visionBody1 %></p>
-      <p><%= visionBody2 %></p>
+  <section class="block" id="profile" aria-labelledby="profile-h">
+    <h2 class="block__label" id="profile-h">Profile</h2>
+    <div class="block__body">
+      <p class="lead"><%= cvDoc.profile.join(' ') %></p>
     </div>
-    <button class="ask-ai-btn" id="open-chat-2">
-      <span class="material-symbols-outlined">chat</span>
-      Ask About Me
-    </button>
-  </div>
-</section>
+  </section>
 
-<% if (aiBuildProjects && aiBuildProjects.length) { %>
-<!-- AI-assisted app builds -->
-<section class="ai-builds-band" id="ai-builds">
-  <div class="section">
-    <div class="section-head">
-      <span class="eyebrow">Selected Projects</span>
-      <h2>AI-Assisted App Builds</h2>
-      <p class="section-lede"><%= aiBuildsIntro %></p>
-    </div>
-    <div class="ai-builds-grid">
-      <% aiBuildProjects.forEach((project) => { %>
-        <article class="ai-build-card">
-          <div class="ai-build-card-head">
-            <h3><%= project.name %><% if (project.type === 'personal') { %> <span style="font-size:0.65em;font-weight:500;opacity:0.55;letter-spacing:0.03em;vertical-align:middle;">Personal</span><% } %></h3>
-            <a href="<%= project.url %>" target="_blank" rel="noopener noreferrer" aria-label="Open <%= project.name %> on GitHub">
-              <span class="material-symbols-outlined">arrow_outward</span>
-            </a>
-          </div>
-          <p class="ai-build-summary"><%= project.summary %></p>
-          <div class="ai-build-stack"><%= project.stack %></div>
-          <ul class="ai-build-points">
-            <% project.bullets.slice(0, 3).forEach((bullet) => { %>
-              <li><%= bullet %></li>
+  <section class="block" id="experience" aria-labelledby="experience-h">
+    <h2 class="block__label" id="experience-h">Experience</h2>
+    <div class="block__body">
+      <% cvDoc.experience.forEach((job) => { %>
+        <article class="job<%= job.to ? '' : ' job--current' %>">
+          <header class="job__head">
+            <h3 class="job__employer"><%= job.employer %></h3>
+            <p class="job__meta"><%= job.place %>, <%= job.from %> to <%= job.to || 'present' %></p>
+          </header>
+          <ol class="job__roles" reversed>
+            <% job.roles.forEach((r, ri) => { %>
+              <li class="job__role<%= (!job.to && ri === 0) ? ' job__role--now' : '' %>">
+                <span class="job__title"><%= r.title %></span>
+                <span class="job__dates"><%= r.dates %></span>
+              </li>
             <% }) %>
+          </ol>
+          <ul class="job__points">
+            <% job.points.forEach(p => { %><li><%= p %></li><% }) %>
           </ul>
         </article>
       <% }) %>
-    </div>
-  </div>
-</section>
-<% } %>
 
-<!-- Experience Matrix -->
-<section class="section" id="experience">
-  <div class="section-head">
-    <span class="eyebrow">Career Trajectory</span>
-    <h2>Experience Matrix</h2>
-  </div>
-  <div class="timeline">
-    <% experiences.forEach((exp, i) => { %>
-      <div class="timeline-item <%= i === 0 ? 'current' : '' %>">
-        <div>
-          <div class="timeline-dates">
-            <%= exp.start_date %> — <%= exp.end_date || 'Present' %>
-          </div>
-          <h3 class="timeline-role"><%= exp.role %></h3>
-          <div class="timeline-company"><%= exp.company %></div>
-        </div>
-        <div class="timeline-desc"><%= exp.description %></div>
-      </div>
-    <% }) %>
-  </div>
-</section>
-
-<!-- Capability & Innovation -->
-<section class="capability">
-  <div class="section" id="capability">
-    <div class="section-head">
-      <span class="eyebrow">Competency Map</span>
-      <h2>Capability &amp; Innovation</h2>
-    </div>
-    <div class="cards">
-      <div class="card">
-        <div class="card-eyebrow"><span class="material-symbols-outlined">check_circle</span> Strong Proficiency</div>
-        <ul class="card-skills">
-          <li>Microsoft 365 Administration</li>
-          <li>Entra ID &amp; Identity</li>
-          <li>Intune &amp; Device Management</li>
-          <li>SharePoint &amp; Teams</li>
-          <li>Power Platform</li>
-          <li>Email Security &amp; DMARC</li>
-          <li>Vendor &amp; MSP Management</li>
+      <article class="job job--earlier">
+        <header class="job__head">
+          <h3 class="job__employer">Earlier career</h3>
+          <p class="job__meta">Scotland</p>
+        </header>
+        <ul class="earlier">
+          <% cvDoc.earlier.forEach(e => { %>
+            <li>
+              <span class="earlier__title"><%= e.title %>, <%= e.employer %></span>
+              <% if (e.note) { %><span class="earlier__note"><%= e.note %></span><% } %>
+            </li>
+          <% }) %>
         </ul>
-      </div>
-      <div class="card card-filled">
-        <div class="card-eyebrow"><span class="material-symbols-outlined">code</span> AI-Assisted Development</div>
-        <h3 class="card-title">Three Shipped Tools</h3>
-        <p class="card-body">Bowling workload monitoring, venue reporting, and a private AI workspace — designed for real operational needs, deployed, and in use.</p>
-        <div class="card-chips">
-          <span class="chip">Node.js</span>
-          <span class="chip">Azure</span>
-          <span class="chip">SPFx</span>
-        </div>
-      </div>
-      <div class="card">
-        <div class="card-eyebrow"><span class="material-symbols-outlined">build</span> Toolkit</div>
-        <h3 class="card-title">Candidate Analysis</h3>
-        <p class="card-body">Give recruiters a fast, evidence-led read on how Douglas lines up against a role and whether it is worth reaching out.</p>
-        <a href="#candidate-analysis" class="card-btn-dark">Open Tool <span class="material-symbols-outlined">arrow_outward</span></a>
-      </div>
+      </article>
     </div>
-    <div class="focus-bar">
-      <div class="focus-text">
-        <span class="eyebrow">Current Focus</span>
-        <h3>Secure Microsoft 365 Administration in Healthcare</h3>
-      </div>
-      <div class="focus-progress">
-        Beacon Hospital Private Clinic
-        <div class="bar"><span></span></div>
-      </div>
-    </div>
-  </div>
-</section>
+  </section>
 
-<!-- Perspective -->
-<section class="section">
-  <div class="essay">
-    <div>
-      <h2><%= essayTitle %></h2>
-      <p><%= essayBody %></p>
-      <div class="essay-stats">
-        <div>
-          <div class="stat-num"><%= stat1Num %></div>
-          <div class="stat-label"><%= stat1Label %></div>
-        </div>
-        <div>
-          <div class="stat-num"><%= stat2Num %></div>
-          <div class="stat-label"><%= stat2Label %></div>
-        </div>
-      </div>
+  <section class="block" id="skills" aria-labelledby="skills-h">
+    <h2 class="block__label" id="skills-h">Skills</h2>
+    <div class="block__body">
+      <dl class="skills">
+        <% cvDoc.skills.forEach(s => { %>
+          <div class="skills__group">
+            <dt><%= s.area %></dt>
+            <dd>
+              <ul><% s.items.forEach(item => { %><li><%= item %></li><% }) %></ul>
+            </dd>
+          </div>
+        <% }) %>
+      </dl>
     </div>
-    <div class="essay-images">
-      <div class="img-tile">
-        <span class="img-tile-label">Operating style</span>
-        <strong>Security-first delivery</strong>
-        <p>Methodical administration, practical security controls, and reliable systems that hold up when they need to — including live international fixtures.</p>
-      </div>
-      <div class="img-tile">
-        <span class="img-tile-label">Proof of work</span>
-        <strong>Built, deployed, in use</strong>
-        <p>Each AI project on this site is shipped and in operational use — with real users, documented processes, and successive iterations built from actual feedback.</p>
-      </div>
-    </div>
-  </div>
-</section>
+  </section>
 
-<!-- Footer -->
-<footer class="pf-footer" id="contact">
-  <div class="pf-contact">
-    <span class="copy">© 2026 DOUGLAS MCLELLAN · <%= roleLabel.toUpperCase() %></span>
-    <div class="pf-contact-actions">
-      <a href="mailto:<%= emailAddress %>" class="contact-chip">Email <%= emailAddress %></a>
+  <section class="block block--fit" id="fit" aria-labelledby="fit-h">
+    <h2 class="block__label" id="fit-h">Fit check</h2>
+    <div class="block__body">
+      <p class="fit__intro">Hiring for a role? Paste the job description and get a plain reading of how my experience lines up: where it matches, where it doesn’t, and whether it’s worth getting in touch.</p>
+      <label for="jd-input" class="fit__label">Job description</label>
+      <textarea id="jd-input" rows="8" placeholder="Paste the job description or your notes on the role"></textarea>
+      <div class="fit__actions">
+        <button type="button" class="btn btn--primary" id="analyse-btn">Check the fit</button>
+        <p class="fit__note">Job descriptions you paste are saved. Nothing that identifies you is.</p>
+      </div>
+      <div id="jd-result" class="fit__result" style="display:none" aria-live="polite"></div>
+    </div>
+  </section>
+
+  <section class="block block--pairs" id="more" aria-label="Personal project and education">
+    <h2 class="block__label">Personal project</h2>
+    <div class="block__body">
+      <p><%= cvDoc.personalProject %></p>
+    </div>
+    <h2 class="block__label">Education</h2>
+    <div class="block__body">
+      <p><%= cvDoc.education %></p>
+    </div>
+  </section>
+
+</main>
+
+<footer class="contact" id="contact" aria-labelledby="contact-h">
+  <div class="contact__inner">
+    <h2 class="contact__heading" id="contact-h">Get in touch</h2>
+    <a class="contact__email" href="mailto:<%= emailAddress %>"><%= emailAddress %></a>
+    <p class="contact__where">Based in <%= cvDoc.location %>. <%= cvDoc.citizenship %>.<% if (availability) { %> <%= availability %>.<% } %><% if (workPattern) { %> Working pattern: <%= workPattern.toLowerCase() %>.<% } %><% if (notice) { %> Notice period: <%= notice %>.<% } %></p>
+    <ul class="contact__links">
       <% if (phoneEncoded) { %>
-      <button type="button" class="contact-chip contact-phone-btn" id="contact-phone-btn" data-phone="<%= phoneEncoded %>">Reveal phone</button>
-      <a href="#" class="contact-chip contact-phone-link" id="contact-phone-link" hidden></a>
-      <% } else { %>
-      <span class="contact-chip contact-chip-muted">Phone available on request</span>
+      <li>
+        <button type="button" class="link-btn" id="contact-phone-btn" data-phone="<%= phoneEncoded %>">Show phone number</button>
+        <a href="#" id="contact-phone-link" hidden></a>
+      </li>
       <% } %>
-    </div>
-  </div>
-  <div class="pf-footer-links">
-    <a href="<%= linkedInUrl %>" target="_blank" rel="noopener noreferrer">LinkedIn</a>
-    <a href="/executive-summary">Executive Summary PDF</a>
-    <a href="mailto:<%= emailAddress %>">Email</a>
+      <li><a href="<%= linkedInUrl %>" target="_blank" rel="noopener noreferrer">LinkedIn</a></li>
+      <li><a href="/executive-summary" download>CV (PDF)</a></li>
+      <li><button type="button" class="link-btn" id="open-chat-2">Ask about my work</button></li>
+    </ul>
   </div>
 </footer>
 
-<!-- Chat drawer -->
-<div class="chat-drawer" id="chat-drawer" aria-hidden="true">
+<div class="chat-drawer" id="chat-drawer" aria-hidden="true" role="dialog" aria-label="Ask about my work">
   <div class="drawer-header">
-    <span>Chat with Douglas</span>
-    <select id="drawer-model" title="AI model" style="font-size:11px;padding:3px 6px;border-radius:6px;border:1px solid rgba(255,255,255,0.3);background:rgba(255,255,255,0.15);color:#fff;cursor:pointer;max-width:140px;">
+    <span class="drawer-title">Ask about my work</span>
+    <select id="drawer-model" title="AI model" aria-label="AI model">
       <% for (const m of availableModels) { %>
       <option value="<%= m.key %>"><%= m.label %></option>
       <% } %>
     </select>
-    <button class="drawer-close" id="close-chat">✕</button>
+    <button type="button" class="drawer-close" id="close-chat" aria-label="Close">Close</button>
   </div>
-  <div class="drawer-messages" id="drawer-messages"></div>
+  <div class="drawer-messages" id="drawer-messages">
+    <p class="drawer-intro">Ask about my experience, how I work, or whether I’d suit a role. Answers come from my CV and are written by an AI assistant.</p>
+  </div>
   <div class="drawer-input">
-    <input type="text" id="drawer-input" placeholder="Ask about my work, experience, availability…">
-    <button id="drawer-send">Send</button>
+    <input type="text" id="drawer-input" placeholder="For example: what did you change at Cricket Ireland?" aria-label="Your question">
+    <button type="button" id="drawer-send">Send</button>
   </div>
 </div>
 <div class="drawer-overlay" id="drawer-overlay"></div>
 
 <script>
-  (function() {
-    const root = document.documentElement;
-    const saved = localStorage.getItem('pf-theme');
-    if (saved === 'dark') root.setAttribute('data-theme', 'dark');
-    const icon = document.getElementById('theme-icon');
-    function syncIcon() {
-      if (!icon) return;
-      icon.textContent = root.getAttribute('data-theme') === 'dark' ? 'light_mode' : 'dark_mode';
-    }
-    syncIcon();
-    const btn = document.getElementById('theme-toggle');
-    if (btn) btn.addEventListener('click', () => {
-      const next = root.getAttribute('data-theme') === 'dark' ? null : 'dark';
-      if (next) root.setAttribute('data-theme', next); else root.removeAttribute('data-theme');
-      localStorage.setItem('pf-theme', next || 'light');
-      syncIcon();
-    });
-  })();
-
-  (function() {
-    const navLinks = Array.from(document.querySelectorAll('[data-nav-section]'));
-    if (!navLinks.length) return;
-
-    function setActive(id) {
-      navLinks.forEach(link => {
-        link.classList.toggle('active', link.dataset.navSection === id);
-      });
-    }
-
-    navLinks.forEach(link => {
-      link.addEventListener('click', () => {
-        setActive(link.dataset.navSection);
-      });
-    });
-
-    const sections = navLinks
-      .map(link => document.getElementById(link.dataset.navSection))
-      .filter(Boolean);
-
-    const initial = location.hash ? location.hash.slice(1) : 'portfolio';
-    if (navLinks.some(link => link.dataset.navSection === initial)) {
-      setActive(initial);
-    }
-
+  (function () {
+    const links = Array.from(document.querySelectorAll('[data-nav-section]'));
+    const sections = links.map(l => document.getElementById(l.dataset.navSection)).filter(Boolean);
     if (!('IntersectionObserver' in window) || !sections.length) return;
-
-    const visible = new Map();
-    const observer = new IntersectionObserver((entries) => {
-      entries.forEach(entry => {
-        visible.set(entry.target.id, entry.isIntersecting ? entry.intersectionRatio : 0);
-      });
-
-      const current = Array.from(visible.entries())
-        .filter(([, ratio]) => ratio > 0)
-        .sort((a, b) => b[1] - a[1])[0];
-
-      if (current) setActive(current[0]);
-    }, {
-      rootMargin: '-25% 0px -55% 0px',
-      threshold: [0, 0.2, 0.4, 0.6, 0.8, 1],
-    });
-
-    sections.forEach(section => observer.observe(section));
+    const set = (id) => links.forEach(l => l.setAttribute('aria-current', l.dataset.navSection === id ? 'true' : 'false'));
+    const seen = new Map();
+    const io = new IntersectionObserver((entries) => {
+      entries.forEach(e => seen.set(e.target.id, e.isIntersecting ? e.intersectionRatio : 0));
+      const top = [...seen.entries()].filter(([, r]) => r > 0).sort((a, b) => b[1] - a[1])[0];
+      set(top ? top[0] : '');
+    }, { rootMargin: '-30% 0px -55% 0px', threshold: [0, 0.25, 0.5, 1] });
+    sections.forEach(s => io.observe(s));
   })();
 
-  (function() {
+  (function () {
     const btn = document.getElementById('contact-phone-btn');
     const link = document.getElementById('contact-phone-link');
     if (!btn || !link) return;
@@ -380,14 +236,14 @@
       const decoded = atob(btn.dataset.phone || '').split('').reverse().join('');
       if (!decoded) return;
       link.textContent = decoded;
-      link.href = `tel:${decoded.replace(/\s+/g, '')}`;
+      link.href = 'tel:' + decoded.replace('(0)', '').replace(/[^\d+]/g, '');
       link.hidden = false;
       btn.hidden = true;
+      link.focus();
     });
   })();
 </script>
 <script src="https://cdn.jsdelivr.net/npm/marked@12.0.0/marked.min.js"></script>
 <script src="/portfolio-chat.js"></script>
-
 </body>
 </html>

@@ -12,6 +12,8 @@ const {
   getAiAssistedBuildsText,
 } = require('../lib/aiBuilds');
 const { VERIFIED_DOUGLAS_EMPLOYMENT } = require('../lib/verifiedEmployment');
+const path = require('path');
+const { DOUGLAS_CV, cvAsText } = require('../lib/douglasCv');
 const {
   buildPromptInjectionGuard,
   createRateLimiter,
@@ -547,13 +549,14 @@ router.get('/llms.txt', (req, res) => {
   const lines = [
     '# Douglas McLellan',
     '',
-    '> Senior technology professional specialising in AI strategy, Microsoft 365, identity governance, and healthcare IT. Based in Ireland.',
+    `> ${DOUGLAS_CV.profile[0]}`,
     '',
     '## About',
     '',
-    '- Role: IT Manager / AI Strategist, Beacon Hospital Private Clinic',
-    '- Focus: Microsoft 365 administration, AI governance, EU AI Act compliance, Zero Trust identity',
-    '- Location: Ireland',
+    `- Role: ${DOUGLAS_CV.title}, ${DOUGLAS_CV.employer}`,
+    '- Focus: Microsoft 365 rollout and governance, Intune and Entra ID, Copilot governance, Purview and compliance',
+    '- Location: Dublin, Ireland',
+    '- CV: https://douglas.mclellan.scot/executive-summary',
     '- Contact: https://douglas.mclellan.scot',
     '',
     '## Machine-Readable Knowledge',
@@ -606,6 +609,7 @@ router.get('/', (req, res) => {
   const template = req.portfolioUser === 'douglas' ? 'portfolio/douglas' : 'portfolio/index';
   res.render(template, {
     user: req.portfolioUser,
+    cvDoc: req.portfolioUser === 'douglas' ? DOUGLAS_CV : null,
     profile,
     experiences,
     skills,
@@ -684,6 +688,9 @@ router.post('/contact', requireSameOrigin, contactLimiter, async (req, res) => {
 });
 
 router.get('/executive-summary', (req, res) => {
+  if (req.portfolioUser === 'douglas') {
+    return res.download(path.join(__dirname, '..', DOUGLAS_CV.pdfPath), DOUGLAS_CV.pdfName);
+  }
   const pdb = db.portfolio(req.portfolioUser);
   const profile = pdb.prepare('SELECT * FROM profile WHERE id = 1').get() || {};
   if (req.portfolioUser === 'douglas' && !profile.phone_public) {
@@ -779,6 +786,9 @@ router.post('/api/chat', requireSameOrigin, publicAiLimiter, async (req, res) =>
 - Handling failure: ${profile.failure_handling || ''}` : '';
 
   const cvContext = [
+    req.portfolioUser === 'douglas'
+      ? `## Current CV (authoritative: where anything further down differs, this wins)\n${cvAsText()}`
+      : '',
     profileBlock,
     cvRows.length ? '## CV copy\n' + cvRows.map(r => `**${r.section}:** ${r.content}`).join('\n') : '',
     getAiBuildsCvBlock(cvRows, req.portfolioUser),
@@ -804,7 +814,8 @@ router.post('/api/chat', requireSameOrigin, publicAiLimiter, async (req, res) =>
 
   const douglasHonestNotes = req.portfolioUser === 'douglas' ? `\n## Honest notes (always use these when relevant)
 - No formal Microsoft certifications (MS-102, SC-300, etc). All capability is self-taught and demonstrated through operational delivery.
-- Proof available: four-year sole-admin tenure at Cricket Ireland (checkable), GitHub repositories for three shipped tools, Beacon Hospital current role.
+- Proof available: almost three years at Cricket Ireland running IT jointly with an external IT provider (checkable), GitHub repositories for the tools built, and the current role at Beacon Hospital (promoted October 2026).
+- IT at Cricket Ireland was run jointly with an external IT provider; never describe the candidate as its sole IT person.
 - If a recruiter asks about certifications, acknowledge the gap honestly and redirect to the evidence above.
 - The candidate is direct about this and does not want it obscured.` : '';
 
@@ -900,6 +911,9 @@ router.post('/api/analyse-jd', requireSameOrigin, publicAiLimiter, async (req, r
     'SELECT name, level, category FROM skills ORDER BY level, display_order'
   ).all();
   const cvContext = [
+    req.portfolioUser === 'douglas'
+      ? `Current CV (authoritative: where anything further down differs, this wins):\n${cvAsText()}`
+      : '',
     cvRows.map(r => `**${r.section}:** ${r.content}`).join('\n'),
     getAiBuildsCvBlock(cvRows, req.portfolioUser),
     'Experience:\n' + expRows.map(e => `- ${e.role}, ${e.company} (${e.start_date || '?'} – ${e.end_date || 'Present'})${e.description ? ': ' + e.description : ''}`).join('\n'),

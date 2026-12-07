@@ -132,6 +132,27 @@
   }
   .chat-input-area button:disabled { opacity: 0.5; }
 </style>
+<% if (user === 'douglas') { %>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..800&display=swap">
+<style>
+  :root {
+    --cream: #0D1B34;
+    --violet: #13264A;
+    --ink: #E4EFF8;
+    --muted: #9DBFD8;
+    --border: rgba(207, 229, 244, 0.16);
+  }
+  html, body { font-family: 'Archivo', system-ui, sans-serif; }
+  .back-banner { background: #0A1529; box-shadow: none; border-bottom: 1px solid var(--border); }
+  .chat-msg-user { background: #CFE5F4; color: #0D1B34; }
+  .chat-msg-assistant { background: #13264A; }
+  .chat-msg-assistant a { color: #CFE5F4; }
+  .chat-input-area { background: #0A1529; }
+  .chat-input-area textarea:focus { border-color: #CFE5F4; }
+  .chat-input-area button { background: #D5F23F; color: #0D1B34; font-weight: 700; }
+</style>
+<% } %>
 </head>
 <body>
 
