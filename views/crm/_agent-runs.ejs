@@ -1,0 +1,66 @@
+<% const runs = typeof agentRuns !== 'undefined' && Array.isArray(agentRuns) ? agentRuns : [];
+   const ready = typeof agentWorkbenchReady !== 'undefined' && !!agentWorkbenchReady;
+   const latest = runs[0] || null; const older = runs.slice(1);
+   const statusLabel = s => ({ queued: 'Queued', running: 'Working', needs_you: 'Needs you in Orca', done: 'Ready', failed: 'Failed' }[s] || s); %>
+<section class="grid" id="agent-runs">
+  <div class="panel s12 task-help">
+    <div class="panel-head">
+      <h2>Orca workbench</h2>
+      <% if (latest) { %><span class="chip"><%= statusLabel(latest.status) %> · <%= ago(latest.updated_at) %></span><% } %>
+    </div>
+    <p class="subline">Sends only this <%= targetType %> and its cited <%= space === 'work' ? 'Work' : 'Personal' %> context to your Orca workbench bot on dev-server. Strictly draft-only: nothing is sent externally.</p>
+    <% if (ready) { %>
+      <form method="post" action="<%= actionUrl %>" class="list" style="margin-top:0.75rem;">
+        <div class="field">
+          <label for="agent-steer">What should the bot produce? (optional)</label>
+          <input class="input" id="agent-steer" name="steer" maxlength="1000" placeholder="e.g. Draft a board update, compare M365 licensing options, or prep follow-up emails">
+        </div>
+        <div><button class="btn small primary" type="submit">Hand to bot</button></div>
+      </form>
+    <% } else { %>
+      <p class="subline" style="margin-top:0.5rem;">Workbench webhook is not configured yet. Set <code>HUB_ORCA_WORKBENCH_WEBHOOK_URL</code> and <code>HUB_ORCA_TOKEN</code> on the Hub once the Orca bot webhook is created.</p>
+    <% } %>
+
+    <% if (latest) { %>
+      <div style="margin-top:1rem;padding-top:0.75rem;border-top:1px solid var(--line, rgba(0,0,0,0.08));">
+        <% if (latest.steer) { %><p class="subline"><strong>Steer:</strong> <%= latest.steer %></p><% } %>
+        <% if (latest.status === 'failed') { %>
+          <div class="task-warning">Run failed: <%= latest.error || 'Unknown error' %></div>
+        <% } else if (latest.status === 'queued' || latest.status === 'running') { %>
+          <p class="subline"><%= latest.summary || 'Waiting for the Orca workbench bot to finish… Refresh to see its output.' %></p>
+        <% } else if (latest.status === 'needs_you') { %>
+          <div class="task-warning"><strong>Needs your input in Orca:</strong> <%= latest.summary || 'Open Orca to answer the bot’s question.' %></div>
+        <% } %>
+        <% if (latest.summary && latest.status === 'done') { %>
+          <p class="help-gist"><%= latest.summary %></p>
+        <% } %>
+        <% if (latest.output_md) { %>
+          <div style="margin-top:0.5rem;">
+            <pre style="white-space:pre-wrap;word-break:break-word;font-family:inherit;line-height:1.5;background:rgba(0,0,0,0.03);padding:0.9rem;border-radius:8px;overflow-x:auto;"><%= latest.output_md %></pre>
+          </div>
+        <% } %>
+        <% if (latest.artifacts && latest.artifacts.length) { %>
+          <ul style="margin-top:0.5rem;">
+            <% for (const a of latest.artifacts) { %>
+              <li><% if (a.url) { %><a href="<%= a.url %>" target="_blank" rel="noopener noreferrer"><%= a.label %></a><% } else { %><code><%= a.path || a.label %></code><% } %></li>
+            <% } %>
+          </ul>
+        <% } %>
+      </div>
+    <% } %>
+
+    <% if (older.length) { %>
+      <details style="margin-top:0.75rem;">
+        <summary>Previous runs (<%= older.length %>)</summary>
+        <% for (const r of older) { %>
+          <div style="margin-top:0.6rem;padding-top:0.6rem;border-top:1px solid var(--line, rgba(0,0,0,0.08));">
+            <p class="subline"><strong><%= statusLabel(r.status) %></strong> · <%= fmt(r.created_at) %><% if (r.steer) { %> · <%= r.steer %><% } %></p>
+            <% if (r.summary) { %><p><%= r.summary %></p><% } %>
+            <% if (r.error) { %><p class="subline">Error: <%= r.error %></p><% } %>
+            <% if (r.output_md) { %><pre style="white-space:pre-wrap;word-break:break-word;font-family:inherit;line-height:1.45;background:rgba(0,0,0,0.03);padding:0.75rem;border-radius:6px;"><%= r.output_md %></pre><% } %>
+          </div>
+        <% } %>
+      </details>
+    <% } %>
+  </div>
+</section>

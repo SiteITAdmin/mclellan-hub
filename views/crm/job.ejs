@@ -72,4 +72,5 @@
     <div class="panel"><div class="panel-head"><h2>Google Tasks</h2></div><p class="subline">Each step stays its own task in Google Tasks. Only the Hub and your calendar show them as one job.</p></div>
   </div>
 </section>
+<%- include('_agent-runs', { targetType: 'job', actionUrl: `/crm/${space}/jobs/${job.id}/hand-to-bot` }) %>
 <%- include('_bottom') %>

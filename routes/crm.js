@@ -577,7 +577,20 @@ router.post('/crm/:space/promises/:atomId/:action', spaceParam, requireSameOrigi
 });
 
 function taskForm(req, res, t, error = null) {
-  res.render('crm/task', { page: 'tasks', t, error, meetingChoices: t.id ? require('../lib/crm/task-meetings').upcoming(req.params.space) : [], choices: tasks.choices(req.params.space), blocks: t.id ? calendar.blocksFor(t.id) : [], help: t.id ? require('../lib/crm/task-help').forTask(t.id) : null, jobs: t.id ? taskJobs.openJobs(req.params.space) : [], title: t.id ? t.title : 'Add a task' });
+  const agentRuns = require('../lib/crm/agent-runs');
+  res.render('crm/task', {
+    page: 'tasks',
+    t,
+    error,
+    meetingChoices: t.id ? require('../lib/crm/task-meetings').upcoming(req.params.space) : [],
+    choices: tasks.choices(req.params.space),
+    blocks: t.id ? calendar.blocksFor(t.id) : [],
+    help: t.id ? require('../lib/crm/task-help').forTask(t.id) : null,
+    jobs: t.id ? taskJobs.openJobs(req.params.space) : [],
+    agentRuns: t.id ? agentRuns.listForTarget(req.params.space, 'task', t.id) : [],
+    agentWorkbenchReady: agentRuns.configured(),
+    title: t.id ? t.title : 'Add a task',
+  });
 }
 
 router.get('/crm/:space/tasks', spaceParam, (req, res) => {
@@ -689,7 +702,7 @@ router.get('/crm/:space/tasks/:id', spaceParam, (req, res) => {
   taskForm(req, res, t);
 });
 
-router.post('/crm/:space/tasks/:id/:action', spaceParam, requireSameOrigin, writeLimiter, (req, res) => {
+router.post('/crm/:space/tasks/:id/:action', spaceParam, requireSameOrigin, writeLimiter, async (req, res) => {
   const t = tasks.get(req.params.id);
   if (!t || t.space !== req.params.space) return res.status(404).send('Not found');
   try {
@@ -725,6 +738,11 @@ router.post('/crm/:space/tasks/:id/:action', spaceParam, requireSameOrigin, writ
       flash(req, 'The help will be written again, usually within a few minutes.');
       return res.redirect(`/crm/${t.space}/tasks/${t.id}`);
     }
+    else if (req.params.action === 'hand-to-bot') {
+      await require('../lib/crm/agent-runs').startRun({ space: t.space, targetType: 'task', targetId: t.id, steer: req.body.steer || '' });
+      flash(req, 'Handed to the Orca workbench bot. Its draft will appear below once ready.');
+      return res.redirect(`/crm/${t.space}/tasks/${t.id}#agent-runs`);
+    }
     else return res.status(404).send('Not found');
     replanned();
     const msg = req.params.action === 'complete' ? 'Task completed.' : req.params.action === 'reopen' ? 'Task reopened.' : 'Saved. Your calendar has been replanned.';
@@ -747,10 +765,17 @@ router.post('/crm/:space/tasks/:id/:action', spaceParam, requireSameOrigin, writ
 router.get('/crm/:space/jobs/:id', spaceParam, (req, res) => {
   const job = taskJobs.forJob(req.params.id, req.params.space);
   if (!job) return res.status(404).send('Not found');
-  res.render('crm/job', { page: 'tasks', job, title: job.title });
+  const agentRuns = require('../lib/crm/agent-runs');
+  res.render('crm/job', {
+    page: 'tasks',
+    job,
+    agentRuns: agentRuns.listForTarget(req.params.space, 'job', job.id),
+    agentWorkbenchReady: agentRuns.configured(),
+    title: job.title,
+  });
 });
 
-router.post('/crm/:space/jobs/:id/:action', spaceParam, requireSameOrigin, writeLimiter, (req, res) => {
+router.post('/crm/:space/jobs/:id/:action', spaceParam, requireSameOrigin, writeLimiter, async (req, res) => {
   const { space, id, action } = req.params;
   const job = taskJobs.get(id);
   if (!job || job.space !== space) return res.status(404).send('Not found');
@@ -759,6 +784,11 @@ router.post('/crm/:space/jobs/:id/:action', spaceParam, requireSameOrigin, write
   try {
     if (action === 'rename') { taskJobs.rename(id, req.body.title); flash(req, 'Renamed. The Hub keeps your name.'); }
     else if (action === 'again') { taskJobs.again(id); flash(req, 'It will be written again, usually within a few minutes.'); }
+    else if (action === 'hand-to-bot') {
+      await require('../lib/crm/agent-runs').startRun({ space, targetType: 'job', targetId: id, steer: req.body.steer || '' });
+      flash(req, 'Handed to the Orca workbench bot. Its draft will appear below once ready.');
+      return res.redirect(`/crm/${space}/jobs/${id}#agent-runs`);
+    }
     else if (action === 'remove') { const t = member(req.body.task); if (t.job_id !== id) throw new Error('That task is not in this job'); taskJobs.takeOut(t.id, 'douglas'); replanned(); flash(req, "Taken out of the job. The Hub won't put it back."); }
     else if (action === 'putback') { taskJobs.addByHand(member(req.body.task).id, id); replanned(); flash(req, 'Back in the job.'); }
     else if (action === 'accept') { const t = taskJobs.accept(step().id); replanned(); flash(req, `Added as a task: ${t.title}. It reaches Google at the next sync.`); }

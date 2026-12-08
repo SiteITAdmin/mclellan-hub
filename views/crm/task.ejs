@@ -66,4 +66,5 @@
   <% } else { %><div class="panel"><div class="panel-head"><h2>One task, both places</h2></div><p>It will appear in your <%= space === 'work' ? 'Work' : 'Personal' %> Google Tasks list. Edit it or tick it off here or there.</p></div><% } %>
   </div>
 </section>
+<% if (t.id && t.status !== 'deleted') { %><%- include('_agent-runs', { targetType: 'task', actionUrl: `/crm/${space}/tasks/${t.id}/hand-to-bot` }) %><% } %>
 <%- include('_bottom') %>
