@@ -90,6 +90,8 @@ test('GET /api/crm/health enforces Bearer auth and sanitizes personal/work title
     assert.ok(['ok', 'warn', 'bad'].includes(data.status));
     assert.equal(data.silent, data.status === 'ok');
     assert.ok(Array.isArray(data.alerts));
+    assert.ok(Array.isArray(data.triage));
+    assert.ok(Array.isArray(data.queues.sources.failedItems));
     assert.ok(Array.isArray(data.jobs.crm));
     assert.ok(typeof data.queues.sources.failed === 'number');
     assert.ok(typeof data.integrations.whatsapp.paused === 'boolean');
@@ -129,6 +131,66 @@ test('GET /api/crm/health strips email addresses from alert hrefs, job names, an
   assert.ok(data.alerts.some(a => a.href === '/crm/personal/mailboxes/connect?account=%5Bmailbox%5D'));
   assert.ok(data.jobs.crm.some(j => j.name === 'gmail_capture:[mailbox]'));
   assert.equal(orcaHealth.sanitizeAlertHref('/crm/personal/captured?filter=attention'), '/crm/personal/captured?filter=attention');
+});
+
+test('snapshot keeps things waiting on Douglas out of status so the watchdog stays silent', () => {
+  const views = require('../lib/crm/views');
+  const real = views.health;
+  views.health = () => [
+    { level: 'warn', triage: true, text: "4 tasks won't fit before their due date", href: '/crm/work/calendar' },
+    { level: 'warn', triage: true, text: '3 WhatsApp chats waiting for you to approve or ignore', href: '/crm/whatsapp' },
+  ];
+  try {
+    const quiet = orcaHealth.snapshot({ t: T });
+    assert.equal(quiet.status, 'ok');
+    assert.equal(quiet.silent, true);
+    assert.deepEqual(quiet.summary, { bad: 0, warn: 0, triage: 2 });
+    assert.equal(quiet.alerts.length, 0);
+    assert.deepEqual(quiet.triage.map(a => a.text), ["4 tasks won't fit before their due date", '3 WhatsApp chats waiting for you to approve or ignore']);
+    assert.deepEqual(quiet.triage[0].spaces, ['work', 'personal']);
+
+    views.health = space => space === 'personal'
+      ? [{ level: 'bad', text: '1 source couldn\'t be read into facts', href: '/crm/personal/captured?filter=attention' },
+         { level: 'warn', triage: true, text: '3 WhatsApp chats waiting for you to approve or ignore' }]
+      : [];
+    const loud = orcaHealth.snapshot({ t: T });
+    assert.equal(loud.status, 'bad');
+    assert.equal(loud.silent, false);
+    assert.deepEqual(loud.summary, { bad: 1, warn: 0, triage: 1 });
+    assert.equal('triage' in loud.alerts[0], false);
+  } finally {
+    views.health = real;
+  }
+  // The real checks tag the user queues, not the service faults.
+  assert.ok(require('../lib/crm/whatsapp').health().every(a => a.level === 'bad' || a.triage || !/waiting for you/.test(a.text)));
+});
+
+test('snapshot explains failed sources without leaking their content', () => {
+  const ins = db.crm().prepare(`
+    INSERT INTO sources (id, space, kind, origin, external_id, title, occurred_at, text, atomise_status, atomise_error, atomise_attempts, created_at)
+    VALUES (?, 'personal', ?, ?, ?, 'Private dinner with Bob', ?, 'Dear Bob, about the house sale', 'failed', ?, ?, ?)
+  `);
+  ins.run('src-reply', 'meeting', 'wispr', 'w1', T - 600, "Couldn't use the model's reply: model reply had no atoms array", 0, T - 600);
+  ins.run('src-json', 'email', 'gmail:bob.secret@example.com', 'g1', T - 500, `Couldn't use the model's reply: Unexpected token 'D', "Dear Bob, about the house sale" is not valid JSON`, 0, T - 500);
+  ins.run('src-quote', 'email', 'gmail', 'g2', T - 400, 'Kept 3 facts, but 1 claim quoted words that are not in this email, even after reading it again. Retry reads it once more', 2, T - 400);
+  ins.run('src-worker', 'email', 'gmail', 'g3', T - 300, 'claude exited with code 1', 0, T - 300);
+
+  const data = orcaHealth.snapshot({ t: T });
+  const items = data.queues.sources.failedItems;
+  assert.equal(data.queues.sources.failed, 4);
+  assert.deepEqual(items.map(i => [i.id, i.reason]), [
+    ['src-worker', 'worker_error'],
+    ['src-quote', 'quote_mismatch'],
+    ['src-json', 'reply_unusable'],
+    ['src-reply', 'reply_unusable'],
+  ]);
+  assert.equal(items.find(i => i.id === 'src-reply').error, "Couldn't use the model's reply: model reply had no atoms array");
+  assert.equal(items.find(i => i.id === 'src-quote').attempts, 2);
+  assert.equal(items.find(i => i.id === 'src-worker').ageSec, 300);
+  const serialized = JSON.stringify(data);
+  assert.equal(serialized.includes('Dear Bob'), false, 'must not echo model text from a parse error');
+  assert.equal(serialized.includes('Private dinner'), false, 'must not include the source title');
+  assert.equal(serialized.includes('bob.secret@example.com'), false, 'must not leak addresses in origin');
 });
 
 test('buildPacket isolates Work vs Personal spaces and includes privacy guardrails', () => {

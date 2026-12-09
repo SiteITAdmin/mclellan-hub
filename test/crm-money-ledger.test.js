@@ -64,7 +64,7 @@ test('a screenshot is sent as one image with the Dublin date, and its rows wait 
   assert.deepEqual([u.status, u.found, u.added, u.read_by, u.period_from], ['done', 2, 2, 'codex/gpt-5.6-luna, standing in for claude/sonnet', TODAY]);
   assert.deepEqual(rows().map(r => [r.merchant, r.amount_cents, r.kind, r.category, r.category_by, r.status, r.account]),
     [['Tesco', -4210, 'spend', 'Groceries', 'model', 'new', 'Test current'], ['Acme', 250000, 'income', 'Other', 'model', 'new', 'Test current']]);
-  assert.deepEqual(ledger.health(), [{ level: 'warn', text: '2 transactions waiting for you to check', href: '/money' }]);
+  assert.deepEqual(ledger.health(), [{ level: 'warn', triage: true, text: '2 transactions waiting for you to check', href: '/money' }]);
   assert.equal(ledger.hasData(), true); assert.equal(ledger.oldestDay(), TODAY);
   assert.deepEqual(ledger.categoryTotals(TODAY, TODAY), [{ category: 'Groceries', total_cents: 4210, count: 1 }], 'income is never spending');
 });

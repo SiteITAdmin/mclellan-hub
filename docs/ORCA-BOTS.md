@@ -5,6 +5,8 @@ Two scoped Orca bots run on `dev-server` (`orca-serve.service`, headless `orca-i
 1. **`hub-ops`** — operational watchdog and dev buddy.
    - Polls `GET /api/crm/health` (pure telemetry: failed/stale jobs, heartbeats, queue depths, worker status, 7-day `/models` stats, and sanitized alerts with no job/project titles or email addresses).
    - Uses `/home/douglas/.local/share/orca-bots/hub-ops/check-health.sh --precheck` so scheduled checks stay silent and spend zero quota when the Hub is green.
+   - `status` / `silent` reflect the Hub's own health only. Things waiting on Douglas (tasks that won't fit, WhatsApp chats to approve, transactions or receipts to check, imported contacts, task sync conflicts, a deliberately paused capture) come back under `triage` and never wake the watchdog. A check opts in by setting `triage: true` on its `views.health()` item.
+   - `queues.sources.failedItems` (newest 10) gives each failed source's `id`, `space`, `kind`, `origin`, `attempts`, `ageSec`, a `reason` bucket (`quote_mismatch` / `reply_unusable` / `worker_error` / `unknown`) and the error with quoted text and addresses removed — never the title or body.
    - Reproduces code bugs in isolated worktrees (`HUB_DISABLE_JOBS=1 npm test`) and never touches production or runs `scripts/deploy.sh`.
 
 2. **`hub-workbench`** — on-demand "first 80%" workbench for Hub Tasks and Jobs.
