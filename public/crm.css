@@ -351,6 +351,10 @@ a.rowcard:hover { border-color: var(--control); }
 .atom .st { font-size: 15px; line-height: 22px; }
 .atom .meta { margin-top: 4px; color: var(--muted); font-size: 13px; display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; }
 .atom .meta a:hover { color: var(--text); text-decoration: underline; }
+.fact-hint { display: inline-flex; }
+.fact-hint-btn { padding: 2px 9px; font-size: 12px; line-height: 18px; border-color: var(--accent); color: var(--accent); background: transparent; }
+.fact-hint-btn:hover { background: var(--accent-tint, rgba(0, 0, 0, 0.04)); }
+.fact-hint-btn small { opacity: 0.8; font-weight: 400; }
 .tag { display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: 999px; background: var(--ground); border: 1px solid var(--row-edge); font-size: 12px; color: var(--muted); white-space: nowrap; }
 a.tag:hover { color: var(--text); border-color: var(--control); }
 .kind { font-size: 12px; font-weight: 600; color: var(--accent); text-transform: none; }
@@ -524,6 +528,12 @@ a.cal-item:hover { filter: brightness(.95); }
 .meeting-release { margin-top: 14px; }
 .speakers { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 10px; }
 .speakers .speaker { margin: 0; background: var(--ground); }
+.speakers-known { margin-top: 10px; }
+.speakers-known-list { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 14px; line-height: 20px; }
+.speaker-chip { display: inline-flex; align-items: baseline; gap: 5px; padding: 2px 9px; border: 1px solid var(--row-edge); border-radius: 999px; background: var(--ground); font-size: 13px; }
+.speaker-chip small { color: var(--muted); font-size: 12px; }
+.speaker-edit { margin-top: 8px; }
+.speaker-edit .speakers { margin-top: 8px; }
 .meeting-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-top: 12px; }
 .section-label { margin: 28px 0 -4px 2px; font-size: 13px; line-height: 18px; font-weight: 500; color: var(--muted); }
 .recorders { scroll-margin-top: 64px; }

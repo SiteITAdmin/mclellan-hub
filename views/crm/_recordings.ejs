@@ -8,13 +8,12 @@
      if (key === calDate(today - 86400)) return 'Yesterday';
      return d.toLocaleDateString('en-IE', { ...tz, weekday: 'long', day: 'numeric', month: 'long', ...(key.slice(0, 4) === calDate(today).slice(0, 4) ? {} : { year: 'numeric' }) });
    };
-   const named = m => m.by === 'people' ? 'named after who spoke' : m.by === 'date' ? 'named after its date' : '';
-   const placeholder = label => /^(speaker|unknown|unidentified)(\s*\d+)?$/i.test(label.trim()); %>
+   const named = m => m.by === 'people' ? 'named after who spoke' : m.by === 'date' ? 'named after its date' : ''; %>
 <% if (locals.speakerPeople && speakerPeople.length) { %><datalist id="speaker-people"><% for (const nm of speakerPeople) { %><option value="<%= nm %>"></option><% } %></datalist><% } %>
 <% if (held.length) { %>
 <section class="grid<%= locals.first ? ' first' : '' %>"><div class="panel s12">
 <div class="panel-head"><h2>Waiting for you</h2><span class="chip"><%= held.length %> to release</span></div>
-<p class="subline meeting-intro">A recording stays outside Search and the reader until you confirm every speaker and release it to Work or Personal. Unreleased recordings appear in both spaces. Ignore the ones you do not want imported.</p>
+<p class="subline meeting-intro">A recording stays outside Search and the reader until any unknown speakers are named and you release it to Work or Personal. Unreleased recordings appear in both spaces. Ignore the ones you do not want imported.</p>
 <div class="meetings">
 <% for (const d of held) { const at = d.occurred_at || d.received_at; %>
 <article class="meeting held" id="m-<%= d.id %>">
@@ -28,21 +27,45 @@
 <details class="meeting-peek"><summary>Transcript</summary><pre><%= d.transcript %></pre></details>
 <details class="meeting-peek"><summary>Original <%= from(d.origin) %> record</summary><pre><%= d.raw_json %></pre></details>
 <form id="ignore-<%= d.id %>" method="post" action="/crm/krisp/<%= d.id %>/classify"><input type="hidden" name="returnSpace" value="<%= space %>"><input type="hidden" name="choice" value="ignore"></form>
-<% if (d.review.speakers.length) { %>
+<% if (d.review.speakers.length) {
+   const unknowns = d.review.speakers.filter(s => s.needsName);
+   const known = d.review.speakers.filter(s => !s.needsName); %>
 <form class="meeting-release" method="post" action="/crm/krisp/<%= d.id %>/classify">
 <input type="hidden" name="returnSpace" value="<%= space %>"><input type="hidden" name="revision" value="<%= d.review.revision %>">
+<% if (unknowns.length) { %>
 <div class="speakers">
-<% d.review.speakers.forEach((speaker, i) => { %>
+<% for (const speaker of unknowns) { %>
 <fieldset class="speaker">
 <legend><%= speaker.label %></legend>
-<div class="field"><label for="speaker-<%= d.id %>-<%= i %>">Who is &ldquo;<%= speaker.label %>&rdquo;?</label>
-<input class="input" id="speaker-<%= d.id %>-<%= i %>" name="names" list="speaker-people" required maxlength="120" autocomplete="off" placeholder="Full name"<% if (['wispr', 'transcript'].includes(d.origin) && !placeholder(speaker.label)) { %> value="<%= speaker.label %>"<% } %>></div>
+<input type="hidden" name="speakerKeys" value="<%= speaker.key %>">
+<div class="field"><label for="speaker-<%= d.id %>-<%= speaker.index %>">Who is &ldquo;<%= speaker.label %>&rdquo;?</label>
+<input class="input" id="speaker-<%= d.id %>-<%= speaker.index %>" name="names" list="speaker-people" required maxlength="120" autocomplete="off" placeholder="Full name"></div>
 <p class="speaker-said">What <%= speaker.label %> said</p>
 <% for (const preview of speaker.previews) { %><blockquote><%= preview %></blockquote><% } %>
 </fieldset>
-<% }) %>
+<% } %>
 </div>
-<p class="meeting-meta"><%= d.origin === 'wispr' ? 'Wispr’s own names are filled in: correct any that are wrong. A change you make in Wispr reaches this copy while it waits here. ' : d.origin === 'transcript' ? 'Names written in the file are filled in: correct any that are wrong. ' : 'Confirm every name above. ' %>Releasing sends the attributed transcript to the reader for facts and tasks.</p>
+<% } %>
+<% if (known.length) { %>
+<div class="speakers-known">
+<p class="speakers-known-list"><strong><%= unknowns.length ? 'Already named' : 'Speakers' %>:</strong>
+<% for (const speaker of known) { %><span class="speaker-chip"><%= speaker.resolved %><% if (speaker.via === 'self') { %> <small>you</small><% } else if (speaker.resolved !== speaker.label) { %> <small>from &ldquo;<%= speaker.label %>&rdquo;</small><% } %></span><% } %></p>
+<details class="meeting-peek speaker-edit"><summary>Edit speaker <%= known.length === 1 ? 'name' : 'names' %></summary>
+<div class="speakers">
+<% for (const speaker of known) { %>
+<fieldset class="speaker">
+<legend><%= speaker.label %><% if (speaker.via === 'self') { %> · you<% } %></legend>
+<input type="hidden" name="speakerKeys" value="<%= speaker.key %>">
+<div class="field"><label for="speaker-<%= d.id %>-<%= speaker.index %>">Speaker name</label>
+<input class="input" id="speaker-<%= d.id %>-<%= speaker.index %>" name="names" list="speaker-people" required maxlength="120" autocomplete="off" placeholder="Full name" value="<%= speaker.resolved %>"></div>
+<p class="speaker-said">What <%= speaker.label %> said</p>
+<% for (const preview of speaker.previews) { %><blockquote><%= preview %></blockquote><% } %>
+</fieldset>
+<% } %>
+</div></details>
+</div>
+<% } %>
+<p class="meeting-meta"><% if (!unknowns.length) { %>Every speaker is named<%= d.origin === 'wispr' ? '; a change you make in Wispr reaches this copy while it waits here' : '' %>. Choose Work or Personal to release it to the reader for facts and tasks.<% } else if (known.length) { %>Name the <%= unknowns.length === 1 ? 'unknown speaker' : `${unknowns.length} unknown speakers` %> above<%= d.origin === 'wispr' ? ' (a change you make in Wispr reaches this copy while it waits here)' : '' %>. Releasing sends the attributed transcript to the reader for facts and tasks.<% } else { %>Name every speaker above. Releasing sends the attributed transcript to the reader for facts and tasks.<% } %></p>
 <div class="meeting-actions"><label><input type="radio" name="choice" value="work" required<%= d.suggest === 'work' ? ' checked' : '' %>> Work</label> <label><input type="radio" name="choice" value="personal" required<%= d.suggest === 'personal' ? ' checked' : '' %>> Personal</label>
 <button class="btn primary" type="submit">Release meeting</button>
 <button class="btn text" type="submit" form="ignore-<%= d.id %>">Ignore</button></div>

@@ -55,6 +55,9 @@ test('HTTP holding intake and signed-in classification keep evidence out of sour
   const reviewHtml=await (await fetch(base+'/crm/work/meetings')).text();
   assert.ok(reviewHtml.includes('Synthetic opening.'));
   assert.ok(reviewHtml.includes('Who is &ldquo;Speaker 1&rdquo;?'));
+  assert.ok(reviewHtml.includes('Who is &ldquo;Speaker 7&rdquo;?'));
+  assert.ok(!reviewHtml.includes('Who is &ldquo;Alex Example&rdquo;?'), 'already-named Krisp speaker must not be asked under Who is');
+  assert.ok(reviewHtml.includes('value="Alex Example"'), 'already-named Krisp speaker is pre-filled for release');
   assert.ok(reviewHtml.includes('Release meeting'));
   const revision=/name="revision" value="([a-f0-9]+)"/.exec(reviewHtml)[1];
   const submit=async body=>fetch(base+`/crm/krisp/${oldId}/classify`,{method:'POST',redirect:'manual',headers:{'Content-Type':'application/x-www-form-urlencoded',Origin:base},body});
@@ -130,5 +133,40 @@ test('HTTP holding intake and signed-in classification keep evidence out of sour
   const long=await post({meeting:{id:'long',started_at:1794301200000},transcript:'Alex: '+ 'A long transcript. '.repeat(110000)});
   const ids=krisp.classify(long.id,'work',formFor(long.id)); assert.ok(ids.length>2);
   for(const id of ids) { const part=db.crm().prepare('SELECT * FROM sources WHERE id=?').get(id); assert.ok(part.raw_ref.length<100); assert.equal(part.occurred_at,1794301200); }
+
+  // Named Krisp speakers (including Douglas himself) need no selection; mixed meetings ask only genuine unknowns and submit with speakerKeys.
+  db.crm().prepare('DELETE FROM sources_fts').run(); db.crm().prepare('DELETE FROM sources').run(); db.crm().prepare('DELETE FROM krisp_intake').run();
+  const identity = require('../lib/crm/identity');
+  identity.createPerson({ space: 'work', name: 'Sarah Egan' });
+  const namedCall = await post({
+    event: 'transcript_created',
+    data: {
+      meeting: { id: 'copilot-call', title: 'Copilot meeting with Sarah Egan and Ruth Power', start_date: '2026-12-08T11:31:00.000Z' },
+      content: [
+        { speaker: 'Douglas McLellan', speakerIndex: 0, text: 'Nice solid Douglas from the East Coast.' },
+        { speaker: 'Sarah', speakerIndex: 1, text: 'Agreed on the rollout.' },
+        { speaker: 'Speaker 2', speakerIndex: 2, text: 'I can share the notes.' },
+      ],
+    },
+  });
+  const namedHtml = await (await fetch(base + '/crm/work/meetings')).text();
+  assert.ok(!namedHtml.includes('Who is &ldquo;Douglas McLellan&rdquo;?'));
+  assert.ok(!namedHtml.includes('Who is &ldquo;Sarah&rdquo;?'));
+  assert.ok(namedHtml.includes('Who is &ldquo;Speaker 2&rdquo;?'));
+  assert.ok(namedHtml.includes('Douglas McLellan <small>you</small>'));
+  assert.ok(namedHtml.includes('Sarah Egan <small>from &ldquo;Sarah&rdquo;</small>'));
+  assert.ok(namedHtml.includes('value="Douglas McLellan"'));
+  assert.ok(namedHtml.includes('value="Sarah Egan"'));
+  // Extract exact speakerKeys in DOM order (unknown Speaker 2 first, then known speakers in Edit drawer) and submit.
+  const rev2 = /name="revision" value="([a-f0-9]+)"/.exec(namedHtml)[1];
+  const keysInDom = [...namedHtml.matchAll(/name="speakerKeys" value="([^"]+)"/g)].map(m => m[1]);
+  assert.deepEqual(keysInDom, ['index:2', 'index:0', 'index:1']);
+  const keyedBody = new URLSearchParams({ choice: 'work', revision: rev2 });
+  for (const k of keysInDom) keyedBody.append('speakerKeys', k);
+  for (const n of ['Ruth Power', 'Douglas McLellan', 'Sarah Egan']) keyedBody.append('names', n);
+  const keyedRes = await fetch(base + `/crm/krisp/${namedCall.id}/classify`, { method: 'POST', redirect: 'manual', headers: { 'Content-Type': 'application/x-www-form-urlencoded', Origin: base }, body: keyedBody });
+  assert.equal(keyedRes.status, 302);
+  const released = db.crm().prepare("SELECT text FROM sources WHERE raw_ref = ?").get(`krisp-intake:${namedCall.id}`);
+  assert.equal(released.text, 'Douglas McLellan: Nice solid Douglas from the East Coast.\n\nSarah Egan: Agreed on the rollout.\n\nRuth Power: I can share the notes.');
  } finally {await new Promise(r=>server.close(r));}
 });

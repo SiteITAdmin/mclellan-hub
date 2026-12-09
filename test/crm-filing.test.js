@@ -192,3 +192,73 @@ test('the facts page offers Delete selected, even with no projects, and the bulk
     assert.deepEqual(facts.unfiled('personal').rows.map(x => x.id), [keep]);
   } finally { await new Promise(resolve => server.close(resolve)); }
 });
+
+test('suggestProjects hints from same source, same email thread, and related filed facts, and the facts page offers one-click filing and auto-file', async () => {
+  const copilot = review.createProject('work', 'Copilot Rollout');
+  const m365 = review.createProject('work', 'M365 Rollout');
+
+  // Same email source: one filed, one unfiled.
+  const sameSrc = sources.admitSource({ space: 'work', kind: 'email', origin: 'outlook', externalId: 's-same', title: 'Kickoff', occurredAt: db.now() - 300, text: 'Alpha launch starts Monday. Beta note.' }).source;
+  atoms.applyAtoms(sameSrc.id, [
+    { statement: 'Alpha launch starts Monday.', kind: 'fact', quote: 'Alpha launch starts Monday', people: [], projects: ['Copilot Rollout'], topics: [], confidence: 'high' },
+    { statement: 'Beta note from kickoff.', kind: 'fact', quote: 'Beta note', people: [], projects: [], topics: [], confidence: 'high' },
+  ]);
+  const aSameSrc = db.crm().prepare("SELECT id FROM atoms WHERE statement = 'Beta note from kickoff.'").get().id;
+
+  // Same email thread: earlier email filed, reply unfiled.
+  const t1 = sources.admitSource({ space: 'work', kind: 'email', origin: 'outlook', externalId: 't1', title: 'Quotation QUO-999 from H3O', occurredAt: db.now() - 200, text: 'H3O issued QUO-999 for Planner licence.' }).source;
+  atoms.applyAtoms(t1.id, [{ statement: 'H3O issued QUO-999 for Planner licence.', kind: 'fact', quote: 'H3O issued QUO-999 for Planner licence', people: [], projects: ['M365 Rollout'], topics: ['licensing'], confidence: 'high' }]);
+  const t2 = sources.admitSource({ space: 'work', kind: 'email', origin: 'outlook', externalId: 't2', title: 'RE: Quotation QUO-999 from H3O', occurredAt: db.now() - 150, text: 'Douglas approved QUO-999.' }).source;
+  atoms.applyAtoms(t2.id, [{ statement: 'Douglas approved QUO-999.', kind: 'decision', quote: 'Douglas approved QUO-999', people: [], projects: [], topics: ['licensing'], confidence: 'high' }]);
+  const aThread = db.crm().prepare("SELECT id FROM atoms WHERE statement = 'Douglas approved QUO-999.'").get().id;
+
+  // Related filed facts via FTS (>=2 in M365 Rollout).
+  const f1 = sources.admitSource({ space: 'work', kind: 'note', origin: 'note', externalId: 'r1', title: 'Leavers 1', occurredAt: db.now() - 120, text: 'Leavers mailbox retention policy holds F3 licences.' }).source;
+  atoms.applyAtoms(f1.id, [{ statement: 'Leavers mailbox retention policy holds F3 licences.', kind: 'fact', quote: 'Leavers mailbox retention policy holds F3 licences', people: [], projects: ['M365 Rollout'], topics: ['licensing'], confidence: 'high' }]);
+  const f2 = sources.admitSource({ space: 'work', kind: 'note', origin: 'note', externalId: 'r2', title: 'Leavers 2', occurredAt: db.now() - 110, text: 'Terminated leavers keep F3 licences until the 20th.' }).source;
+  atoms.applyAtoms(f2.id, [{ statement: 'Terminated leavers keep F3 licences until the 20th.', kind: 'fact', quote: 'Terminated leavers keep F3 licences until the 20th', people: [], projects: ['M365 Rollout'], topics: ['licensing'], confidence: 'high' }]);
+  const f3 = sources.admitSource({ space: 'work', kind: 'note', origin: 'note', externalId: 'r3', title: 'F3', occurredAt: db.now() - 90, text: 'HR leavers policy leaves F3 licences active.' }).source;
+  atoms.applyAtoms(f3.id, [{ statement: 'HR leavers policy leaves F3 licences active.', kind: 'fact', quote: 'HR leavers policy leaves F3 licences active', people: [], projects: [], topics: ['licensing'], confidence: 'high' }]);
+  const aRelated = db.crm().prepare("SELECT id FROM atoms WHERE statement = 'HR leavers policy leaves F3 licences active.'").get().id;
+
+  const hints = facts.suggestProjects('work', facts.unfiled('work').rows);
+  assert.deepEqual(hints.get(aSameSrc), { projectId: copilot.id, projectName: 'Copilot Rollout', via: 'source', reason: 'same email' });
+  assert.deepEqual(hints.get(aThread), { projectId: m365.id, projectName: 'M365 Rollout', via: 'thread', reason: 'same thread' });
+  assert.equal(hints.get(aRelated)?.projectId, m365.id);
+  assert.equal(hints.get(aRelated)?.via, 'related');
+
+  // A project removed from the fact is never suggested again.
+  db.crm().prepare("INSERT INTO project_removals (atom_id, project_id, by, reason, hash, at) VALUES (?, ?, 'you', 'No', ?, ?)").run(aThread, m365.id, check.hashFor(m365.id), db.now());
+  assert.equal(facts.suggestProjects('work', [{ id: aThread, statement: 'Douglas approved QUO-999.' }]).get(aThread), undefined);
+  db.crm().prepare('DELETE FROM project_removals WHERE atom_id = ?').run(aThread);
+
+  const app = require('express')();
+  app.set('view engine', 'ejs'); app.set('views', path.join(__dirname, '..', 'views'));
+  app.use(require('express').urlencoded({ extended: true }));
+  app.use((req, res, next) => { req.portfolioUser = 'douglas'; req.session = { adminUser: 'douglas' }; next(); });
+  app.use(require('../routes/crm'));
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise(resolve => server.once('listening', resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const html = await (await fetch(`${base}/crm/work/facts`)).text();
+    assert.match(html, /File in Copilot Rollout <small>\(same email\)<\/small>/);
+    assert.match(html, /File in M365 Rollout <small>\(same thread\)<\/small>/);
+    assert.match(html, /Check unfiled with Claude/);
+
+    // One-click async filing returns JSON and moves the fact into the project.
+    const filed = await fetch(`${base}/crm/work/facts/${aThread}/project-add`, {
+      method: 'POST',
+      headers: { Origin: base, Accept: 'application/json', 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ projectId: m365.id }),
+    });
+    assert.equal(filed.status, 200);
+    assert.deepEqual(await filed.json(), { ok: true, message: 'Filed under M365 Rollout' });
+    assert.deepEqual(facts.detail(aThread, 'work').projects.map(p => p.name), ['M365 Rollout']);
+
+    // Auto-file button triggers re-check.
+    const auto = await fetch(`${base}/crm/work/facts/auto-file`, { method: 'POST', redirect: 'manual', headers: { Origin: base } });
+    assert.equal(auto.status, 302);
+    assert.equal(auto.headers.get('location'), '/crm/work/facts');
+  } finally { await new Promise(resolve => server.close(resolve)); }
+});

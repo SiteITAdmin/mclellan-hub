@@ -31,9 +31,19 @@ test('the reader is told what each project covers and to leave the project empty
   const s = sources.admitSource({ space: 'personal', kind: 'note', origin: 'note', externalId: 'n1', title: 'x', occurredAt: db.now(), text: 'A note about the bank.' }).source;
   const packet = atoms.buildPacket(s).userPrompt;
   assert.match(packet, /- Dad: My father's care and health in Scotland\. \(about Ian McLellan\)/);
-  assert.match(packet, /- House: no description yet, so use it only when the source names it directly/);
+  assert.match(packet, /- House: no description yet, so use it when the source is clearly about this project or its subject/);
   assert.match(atoms.SYSTEM_PROMPT, /An empty list is right whenever you are unsure/);
   assert.throws(() => check.setAbout(dad.id, { personId: 'nobody' }), /same space/);
+});
+
+test('atomiser packet includes project tags on related existing atoms and earlier thread atoms', () => {
+  const copilot = review.createProject('work', 'Copilot Rollout');
+  const first = sources.admitSource({ space: 'work', kind: 'email', origin: 'outlook', externalId: 'c1', title: 'Copilot License', occurredAt: db.now() - 60, text: 'Douglas assigned a standalone Copilot licence to Alex Example.' }).source;
+  atoms.applyAtoms(first.id, [{ statement: 'Douglas assigned a standalone Copilot licence to Alex Example.', kind: 'fact', quote: 'Douglas assigned a standalone Copilot licence to Alex Example', people: [], projects: ['Copilot Rollout'], topics: ['licensing'], confidence: 'high' }]);
+  const reply = sources.admitSource({ space: 'work', kind: 'email', origin: 'outlook', externalId: 'c2', title: 'RE: Copilot License', occurredAt: db.now(), text: 'Thanks, I will use it.' }).source;
+  const packet = atoms.buildPacket(reply).userPrompt;
+  assert.match(packet, /\[projects: Copilot Rollout\] Douglas assigned a standalone Copilot licence to Alex Example\./);
+  assert.ok(copilot.id);
 });
 
 test('old guesses are re-checked: removed facts keep a reason, unmentioned ones stay, nothing is deleted', () => {
@@ -102,4 +112,48 @@ test('a fact the reader files now is not re-checked, because it already knew the
   atoms.applyAtoms(s.id, [{ statement: 'Dad has a GP appointment on Friday', kind: 'fact', quote: 'Dad has a GP appointment on Friday', people: [], projects: ['Dad'], topics: [], confidence: 'high' }]);
   assert.equal(db.crm().prepare('SELECT COUNT(*) n FROM atom_projects WHERE project_id = ?').get(dad.id).n, 1);
   assert.equal(check.waiting(dad.id), 0);
+});
+
+test('background unfiled pass files clear matches, honours removals, and re-runs when project descriptions change', () => {
+  const copilot = review.createProject('work', 'Copilot Rollout');
+  const m365 = review.createProject('work', 'M365 Rollout');
+  check.setAbout(copilot.id, { about: 'Copilot licences and adoption.' });
+  check.setAbout(m365.id, { about: 'M365 rollout, licensing and leavers.' });
+
+  const s1 = sources.admitSource({ space: 'work', kind: 'email', origin: 'outlook', externalId: 'u1', title: 'Copilot License', occurredAt: db.now() - 120, text: 'Douglas assigned Copilot licence to Alex.' }).source;
+  atoms.applyAtoms(s1.id, [{ statement: 'Douglas assigned Copilot licence to Alex.', kind: 'fact', quote: 'Douglas assigned Copilot licence to Alex', people: [], projects: ['Copilot Rollout'], topics: ['licensing'], confidence: 'high' }]);
+
+  const s2 = sources.admitSource({ space: 'work', kind: 'email', origin: 'outlook', externalId: 'u2', title: 'RE: Copilot License', occurredAt: db.now() - 60, text: 'Alex accepted the Copilot licence.' }).source;
+  atoms.applyAtoms(s2.id, [{ statement: 'Alex accepted the Copilot licence.', kind: 'fact', quote: 'Alex accepted the Copilot licence', people: [], projects: [], topics: ['licensing'], confidence: 'high' }]);
+  const unfiledCopilot = db.crm().prepare('SELECT atom_id FROM atom_sources WHERE source_id = ?').get(s2.id).atom_id;
+
+  const s3 = sources.admitSource({ space: 'work', kind: 'note', origin: 'note', externalId: 'u3', title: 'Parking', occurredAt: db.now() - 30, text: 'The car park barrier is broken.' }).source;
+  atoms.applyAtoms(s3.id, [{ statement: 'The car park barrier is broken.', kind: 'fact', quote: 'The car park barrier is broken', people: [], projects: [], topics: [], confidence: 'high' }]);
+  const unfiledOther = db.crm().prepare('SELECT atom_id FROM atom_sources WHERE source_id = ?').get(s3.id).atom_id;
+
+  // Mark M365 Rollout as explicitly removed from unfiledOther so even if the model suggests it, code blocks it.
+  db.crm().prepare("INSERT INTO project_removals (atom_id, project_id, by, reason, hash, at) VALUES (?, ?, 'you', 'You took it off', ?, ?)").run(unfiledOther, m365.id, check.hashFor(m365.id), db.now());
+
+  assert.equal(check.unfiledCandidates('work').length, 2);
+  const jobs = fakeJobs('{"file":[{"id":"F1","projects":["M365 Rollout"]},{"id":"F2","projects":["Copilot Rollout","Made Up"]}]}');
+  assert.equal(check.enqueueNext(jobs), true);
+  assert.equal(jobs.q[0].payload.meta.projectCheck, 'unfiled:work');
+  assert.match(jobs.q[0].payload.userPrompt, /\[do not file under: M365 Rollout\]/);
+  assert.match(jobs.q[0].payload.userPrompt, /\[hint: same thread in Copilot Rollout\]/);
+  assert.equal(check.unfiledStatus('work').running, true);
+
+  const res = check.collect(jobs, JSON.parse);
+  assert.deepEqual(res, { filed: 1, checked: 2 });
+  assert.deepEqual(db.crm().prepare('SELECT project_id FROM atom_projects WHERE atom_id = ?').all(unfiledCopilot).map(r => r.project_id), [copilot.id]);
+  assert.deepEqual(db.crm().prepare('SELECT project_id FROM atom_projects WHERE atom_id = ?').all(unfiledOther), [], 'removed project was blocked');
+  assert.equal(check.waiting(copilot.id), 0, 'newly filed fact matches current project hash');
+  assert.equal(check.enqueueNext(jobs), false, 'checked unfiled fact is not re-checked under the same descriptions');
+
+  check.setAbout(copilot.id, { about: 'Copilot licences, adoption and training.' });
+  assert.equal(check.unfiledCandidates('work').map(x => x.id).includes(unfiledOther), true, 'changing a project description re-queues unfiled facts');
+
+  // requestUnfiledCheck resets state on demand too.
+  db.crm().prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run('project_unfiled_state:work', JSON.stringify({ hash: check.spaceHash('work'), checked: [unfiledOther] }));
+  assert.equal(check.unfiledCandidates('work').length, 0);
+  assert.equal(check.requestUnfiledCheck('work').pending, 1);
 });

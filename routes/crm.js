@@ -106,7 +106,8 @@ function hueStyle(p) { return `--h:${Number(p?.hue) || 0}`; }
 
 router.get('/crm/krisp', (req, res) => res.redirect('/crm/work/meetings'));
 router.post('/crm/krisp/:id/classify', requireSameOrigin, writeLimiter, (req, res) => {
-  try { require('../lib/crm/krisp').classify(req.params.id, req.body.choice, { revision: req.body.revision, names: typeof req.body.names === 'string' ? [req.body.names] : req.body.names }); res.redirect(`/crm/${req.body.returnSpace === 'personal' ? 'personal' : 'work'}/meetings`); }
+  const arr = v => (typeof v === 'string' ? [v] : Array.isArray(v) ? v : undefined);
+  try { require('../lib/crm/krisp').classify(req.params.id, req.body.choice, { revision: req.body.revision, names: arr(req.body.names), speakerKeys: arr(req.body.speakerKeys) }); res.redirect(`/crm/${req.body.returnSpace === 'personal' ? 'personal' : 'work'}/meetings`); }
   catch (err) { res.status(err.status || 500).send(err.status ? err.message : 'Classification failed; transcript remains pending'); }
 });
 
@@ -970,7 +971,7 @@ router.post('/crm/:space/projects/:id/:action(about|remove|putback|member-add|me
       flash(req, action === 'member-add' ? `${person.name} added to ${p.name}. Their facts are not filed here unless they are about it.` : `${person.name} is no longer on ${p.name}.`);
     } else if (action === 'about') {
       check.setAbout(id, { about: req.body.about, personId: req.body.personId });
-      flash(req, `Saved. Claude will re-check the facts filed under ${p.name} against this.`);
+      flash(req, `Saved. Claude will re-check ${p.name} and unfiled facts against this.`);
     } else {
       const atomId = String(req.body.atomId || '');
       if (!crm().prepare('SELECT 1 FROM atoms WHERE id = ? AND space = ?').get(atomId, space)) throw new Error('Fact not found');
@@ -988,11 +989,23 @@ function factBack(req, space, fallback) {
 }
 
 router.get('/crm/:space/facts', spaceParam, (req, res) => {
+  const space = req.params.space;
   const facts = require('../lib/crm/facts');
+  const check = require('../lib/crm/project-check');
   const page = Math.max(0, Number(req.query.page) || 0);
-  const { total, rows } = facts.unfiled(req.params.space, { limit: 50, offset: page * 50 });
-  res.render('crm/facts', { page: 'projects', title: 'Facts not in a project', total, list: views.withDetail(rows), pageNo: page,
-    projectChoices: crm().prepare('SELECT id, name FROM projects WHERE space = ? ORDER BY name COLLATE NOCASE').all(req.params.space) });
+  const { total, rows } = facts.unfiled(space, { limit: 50, offset: page * 50 });
+  const hints = facts.suggestProjects(space, rows);
+  const list = views.withDetail(rows).map(a => ({ ...a, suggestedProject: hints.get(a.id) || null }));
+  res.render('crm/facts', { page: 'projects', title: 'Facts not in a project', total, list, pageNo: page,
+    unfiledCheck: check.unfiledStatus(space),
+    projectChoices: crm().prepare('SELECT id, name FROM projects WHERE space = ? ORDER BY name COLLATE NOCASE').all(space) });
+});
+
+router.post('/crm/:space/facts/auto-file', spaceParam, requireSameOrigin, writeLimiter, (req, res) => {
+  const { space } = req.params;
+  const { pending } = require('../lib/crm/project-check').requestUnfiledCheck(space);
+  flash(req, pending ? `Queued ${pending} unfiled ${pending === 1 ? 'fact' : 'facts'} for Claude to file into matching projects.` : 'No unfiled facts are eligible to check right now.');
+  res.redirect(`/crm/${space}/facts`);
 });
 
 router.post('/crm/:space/facts/bulk-move', spaceParam, requireSameOrigin, writeLimiter, (req, res) => {
@@ -1033,11 +1046,18 @@ router.post('/crm/:space/facts/:id/:action(project-add|project-remove|person-add
       const back = factBack(req, space, '') || (ref.startsWith(`/crm/${space}/`) || ref === '/crm/review' ? ref : `/crm/${space}/facts`);
       return res.redirect(back.startsWith(`/crm/${space}/facts/${id}`) ? `/crm/${space}/facts` : back);
     }
-    if (action === 'project-add') flash(req, `Filed under ${facts.addProject(id, req.body.projectId, space).name}`);
+    if (action === 'project-add') {
+      const p = facts.addProject(id, req.body.projectId, space);
+      if (wantsJson(req)) return res.json({ ok: true, message: `Filed under ${p.name}` });
+      flash(req, `Filed under ${p.name}`);
+    }
     else if (action === 'project-remove') flash(req, `Taken off ${facts.removeProject(id, req.body.projectId, space).name}. It is listed on that project's page if you want it back.`);
     else if (action === 'person-add') flash(req, `Linked to ${facts.addPerson(id, req.body.personId, space).name}`);
     else flash(req, `No longer linked to ${facts.removePerson(id, req.body.personId, space).name}`);
-  } catch (err) { flash(req, err.message, 'bad'); }
+  } catch (err) {
+    if (wantsJson(req)) return res.status(400).json({ ok: false, message: err.message });
+    flash(req, err.message, 'bad');
+  }
   res.redirect(factBack(req, space, `/crm/${space}/facts/${id}`));
 });
 
@@ -1082,14 +1102,21 @@ router.get('/crm/wispr/callback', async (req, res) => {
 router.get('/crm/:space/meetings', spaceParam, async (req, res) => {
   const space = req.params.space;
   const meetings = require('../lib/crm/meetings');
+  const speakerReview = require('../lib/crm/speaker-review');
+  const pending = require('../lib/crm/krisp').list().filter(d => d.status === 'pending');
+  const speakerCtx = pending.length ? speakerReview.loadCrmContext() : null;
   res.render('crm/meetings', { page: 'meetings', title: 'Meetings', w: wispr.status(space), meetings: meetings.today(space),
     configured: !!process.env.KRISP_WEBHOOK_SECRET,
-    held: require('../lib/crm/krisp').list().filter(d => d.status === 'pending').map(d => {
-      let attendees = [], suggest = null;
-      if (['wispr', 'transcript'].includes(d.origin)) try { attendees = (JSON.parse(d.raw_json).meeting.attendees || []).map(a => a && a.name).filter(x => typeof x === 'string' && x); } catch { /* shown without them */ }
-      if (d.origin === 'transcript') try { suggest = JSON.parse(d.raw_json).event.space; } catch { /* no suggestion */ }
+    held: pending.map(d => {
+      let raw = null, attendees = [], suggest = null;
+      try { raw = JSON.parse(d.raw_json); } catch { /* shown without parsed payload */ }
+      if (raw && ['wispr', 'transcript'].includes(d.origin)) attendees = (raw.meeting?.attendees || []).map(a => a && a.name).filter(x => typeof x === 'string' && x);
+      if (raw && d.origin === 'transcript') suggest = raw.event?.space || null;
       const event = d.occurred_at ? meetings.eventFor(d) : null;
-      return { ...d, attendees, suggest, event, ...meetings.naming({ key: d.id, recorded: d.title, event, occurred_at: d.occurred_at || d.received_at, names: attendees }) };
+      const review = d.review && d.review.speakers.length
+        ? { ...d.review, speakers: speakerReview.matchSpeakers(d.review, { payload: raw, event, attendees, context: speakerCtx }) }
+        : d.review;
+      return { ...d, review, attendees, suggest, event, ...meetings.naming({ key: d.id, recorded: d.title, event, occurred_at: d.occurred_at || d.received_at, names: attendees }) };
     }),
     recordings: meetings.recordings(space), capture: require('../lib/crm/wispr-capture').state(),
     speakerPeople: speakerSuggestions(space),

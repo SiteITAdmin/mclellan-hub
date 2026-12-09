@@ -107,9 +107,14 @@ checks across both host headers and both path variants: 400 malformed JSON,
 ### Speaker release gate
 
 Pending Krisp evidence stays in `krisp_intake`, outside sources, Search, facts
-and tasks. Name every speaker in the transcript previews, then explicitly
-choose **Work** or **Personal** and press **Release meeting**. Names start blank even when Krisp
-supplies a name: this requires confirmation. Ignore remains available independently.
+and tasks. Any speaker already named by the recorder — or deterministically
+matched to Douglas (`config.selfNames`), a linked CRM person or alias, a
+linked non-placeholder Krisp speaker email, or a matching calendar attendee —
+is accepted automatically and shown as a compact speaker list with a
+collapsed **Edit speaker names** drawer. Only genuine unknowns (placeholders
+such as `Speaker 1` or `Unknown` that could not be matched) are asked with a
+**Who is …?** input. Choose **Work** or **Personal** and press
+**Release meeting**. Ignore remains available independently.
 The original JSON and original transcript are retained unchanged. The existing
 intake row's `speaker_review` is a raw attribution receipt (revision + confirmed
 mapping), not a CRM relationship. Released sources contain attributed turns and
