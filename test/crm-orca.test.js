@@ -101,6 +101,36 @@ test('GET /api/crm/health enforces Bearer auth and sanitizes personal/work title
   });
 });
 
+test('GET /api/crm/health strips email addresses from alert hrefs, job names, and meeting prep titles', () => {
+  const meetings = require('../lib/crm/meetings');
+  const startAt = T + 1800;
+  db.crm().prepare(`
+    INSERT INTO calendar_events (id, calendar_id, space, title, start_at, end_at, all_day, busy)
+    VALUES ('ev-secret-1', 'primary', 'work', 'Q4: Confidential Acquisition Review', ?, ?, 0, 1)
+  `).run(startAt, startAt + 1800);
+  const ev = db.crm().prepare("SELECT * FROM calendar_events WHERE id = 'ev-secret-1'").get();
+  const fp = meetings.packet(ev).fingerprint;
+  db.crm().prepare(`
+    INSERT INTO meeting_preps (event_id, fingerprint, status, error, attempts, tried_at)
+    VALUES ('ev-secret-1', ?, 'failed', 'timeout', 3, ?)
+  `).run(fp, T);
+  db.crm().prepare(`
+    INSERT INTO job_runs (name, last_started, last_ok, last_error, last_error_at)
+    VALUES ('gmail_capture:douglas@wicklowdementiasupport.ie', ?, ?, '', NULL)
+  `).run(T - 60, T - 60);
+
+  const data = orcaHealth.snapshot({ t: T });
+  const serialized = JSON.stringify(data);
+
+  assert.equal(serialized.includes('wicklowdementiasupport.ie'), false, 'must not leak mailbox email in href or job name');
+  assert.equal(serialized.includes('douglas%40'), false, 'must not leak percent-encoded email in href');
+  assert.equal(serialized.includes('Confidential Acquisition Review'), false, 'must not leak meeting title');
+  assert.ok(data.alerts.some(a => a.text === 'Meeting prep could not be written.' && a.level === 'bad'));
+  assert.ok(data.alerts.some(a => a.href === '/crm/personal/mailboxes/connect?account=%5Bmailbox%5D'));
+  assert.ok(data.jobs.crm.some(j => j.name === 'gmail_capture:[mailbox]'));
+  assert.equal(orcaHealth.sanitizeAlertHref('/crm/personal/captured?filter=attention'), '/crm/personal/captured?filter=attention');
+});
+
 test('buildPacket isolates Work vs Personal spaces and includes privacy guardrails', () => {
   const workPerson = identity.createPerson({ space: 'work', name: 'Alice Director' });
   const personalPerson = identity.createPerson({ space: 'personal', name: 'Bob Dentist' });
