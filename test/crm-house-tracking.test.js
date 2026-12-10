@@ -552,3 +552,78 @@ test('house UI renders tracking summary, filters by listingStatus, and handles p
     owner.server.close();
   }
 });
+
+test('local compressed main photo is stripped, stored, served via /photo, and rendered in hybrid A+B dossier', async () => {
+  // Synthetic JPEG with a bloated APP1 EXIF segment (4000 bytes) + minimal SOS payload.
+  const exifPayload = Buffer.alloc(4000, 0x41);
+  const app1Len = Buffer.alloc(2);
+  app1Len.writeUInt16BE(exifPayload.length + 2);
+  const fakeJpeg = Buffer.concat([
+    Buffer.from([0xff, 0xd8]),
+    Buffer.from([0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00]),
+    Buffer.from([0xff, 0xe1]),
+    app1Len,
+    exifPayload,
+    Buffer.from([0xff, 0xda, 0x00, 0x08, 0x01, 0x01, 0x00, 0x00, 0x3f, 0x00, 0xab, 0xcd, 0xff, 0xd9]),
+  ]);
+  const stripped = daft.stripJpegMetadata(fakeJpeg);
+  assert.ok(stripped.length < 100, `expected metadata stripped, got ${stripped.length} bytes`);
+  assert.equal(stripped[0], 0xff);
+  assert.equal(stripped[1], 0xd8);
+
+  const p = house.saveProperty({
+    title: '6 Church Place, East Wall, Dublin 3',
+    address: '6 Church Place, East Wall, Dublin 3',
+    eircode: 'D03 Y276',
+    url: URL_A,
+    asking_price: '325000',
+    beds: '3',
+    baths: '2',
+    area: '95',
+  });
+  const listingMod = require('../lib/crm/house/listing');
+  assert.equal(listingMod.savePropertyPhoto(p.id, { mime: 'image/jpeg', data: stripped, sourceUrl: 'https://media.daft.ie/thumb.jpg' }, T), true);
+
+  // Seed photo analysis showing "2 bath" is actually 1 full + 1 WC.
+  db.crm().prepare(`INSERT INTO house_listing_analysis
+    (property_id, url, fetched_at, property_type, ber, baths, photo_status, photo_result_json, updated_at)
+    VALUES (?, ?, ?, 'Terraced', 'F', 2, 'done', ?, ?)`)
+    .run(p.id, URL_A, T, JSON.stringify({
+      heating_verdict: 'gas_likely',
+      bathroom_verdict: 'one_full_plus_wc',
+      full_bathrooms_visible: 1,
+      wc_only_visible: 1,
+    }), T);
+
+  const owner = serve();
+  try {
+    const photoRes = await fetch(`${owner.origin}/house/properties/${p.id}/photo`);
+    assert.equal(photoRes.status, 200);
+    assert.equal(photoRes.headers.get('content-type'), 'image/jpeg');
+    const etag = photoRes.headers.get('etag');
+    assert.ok(etag);
+    const body = Buffer.from(await photoRes.arrayBuffer());
+    assert.deepEqual(body, stripped);
+
+    const notMod = await fetch(`${owner.origin}/house/properties/${p.id}/photo`, { headers: { 'if-none-match': etag } });
+    assert.equal(notMod.status, 304);
+
+    const detailHtml = await (await fetch(`${owner.origin}/house/properties/${p.id}`)).text();
+    assert.match(detailHtml, new RegExp(`/house/properties/${p.id}/photo\\?v=${T}`));
+    assert.match(detailHtml, /house-clasp/);
+    assert.match(detailHtml, /BER F/);
+    assert.match(detailHtml, /List price/);
+    assert.match(detailHtml, /€325,000/);
+    assert.match(detailHtml, /Bedrooms/);
+    assert.match(detailHtml, /Actual bathrooms/);
+    assert.match(detailHtml, /1 full \+ 1 WC/);
+    assert.match(detailHtml, /Broadband/);
+    assert.match(detailHtml, /Sale estimate/);
+
+    const listHtml = await (await fetch(`${owner.origin}/house/properties`)).text();
+    assert.match(listHtml, new RegExp(`/house/properties/${p.id}/photo\\?v=${T}`));
+    assert.match(listHtml, /1 full \+ 1 WC/);
+  } finally {
+    owner.server.close();
+  }
+});

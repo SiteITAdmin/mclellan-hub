@@ -1,32 +1,149 @@
-<% const p = property, related = events.filter(e => e.property_id === p.id), old = archived.filter(e => e.property_id === p.id); %>
-<section class="house-section" aria-labelledby="house-property-heading">
-  <a class="house-inline" href="<%= base %>/properties">← All properties</a>
-  <header class="house-section-head house-record-head">
-    <div>
-      <h2 id="house-property-heading"><%= p.title %></h2>
-      <% if (p.address && p.address !== p.title) { %><p class="house-meta"><%= p.address %></p><% } %>
-    </div>
+<%
+  const p = property;
+  const related = events.filter(e => e.property_id === p.id);
+  const old = archived.filter(e => e.property_id === p.id);
+  const a = typeof listingAnalysis !== 'undefined' ? listingAnalysis : null;
+  const v = typeof valuation !== 'undefined' ? valuation : null;
+  const tr = typeof tracking !== 'undefined' ? tracking : null;
+  const svHref = streetViewUrl(p);
+  const daftHref = linkUrl(p.url);
+  const photoSrc = propertyPhotoUrl(p);
+  const ber = a?.ber || p.listing_ber || '';
+  const propType = a?.property_type || p.listing_property_type || '';
+  const bathsInfo = actualBathrooms(p, a);
+  const hasEstimate = v?.status === 'ready' && [v.low, v.mid, v.high].every(Number.isFinite);
+  const bbOk = p.broadband?.status === 'ok';
+  const bbNeedsChoice = p.broadband?.status === 'needs_eircode';
+  const photoCount = Array.isArray(a?.images) ? a.images.length : 0;
+  const hasDaftListing = /^https:\/\/(?:www\.)?daft\.ie\/for-sale\//i.test(p.url || '');
+  const compactEur = n => Number.isFinite(n) && n >= 100000 && n % 1000 === 0 ? `€${Math.round(n / 1000)}k` : cost(n);
+  const HEAT_PILL = {
+    gas_likely: { text: 'Gas likely', status: 'approved' },
+    wet_radiators_visible: { text: 'Wet radiators', status: 'approved' },
+    heat_pump_or_underfloor: { text: 'Heat pump / UFH', status: 'approved' },
+    oil_tank_visible: { text: 'Oil tank seen', status: 'declined' },
+    electric_visible: { text: 'Electric heating', status: 'declined' },
+  };
+  const heatPill = HEAT_PILL[a?.photo_result?.heating_verdict || p.heating_verdict];
+%>
+<section class="house-section house-dossier" aria-labelledby="house-property-heading">
+  <div class="house-dossier-topbar">
+    <a class="house-inline" href="<%= base %>/properties">← All properties</a>
     <div class="house-actions">
-      <% const svHref = streetViewUrl(p); %>
-      <% if (linkUrl(p.url)) { %><a class="btn" href="<%= linkUrl(p.url) %>" target="_blank" rel="noopener noreferrer"><%= listingLabel(p.url) %></a><% } %>
-      <% if (svHref) { %><a class="btn" href="<%= svHref %>" target="_blank" rel="noopener noreferrer">Street View ↗</a><% } %>
-      <a class="btn" href="<%= propertyUrl(p.id) %>/edit">Edit property</a>
+      <% if (daftHref) { %><a class="btn small" href="<%= daftHref %>" target="_blank" rel="noopener noreferrer"><%= listingLabel(p.url) %></a><% } %>
+      <% if (svHref) { %><a class="btn small" href="<%= svHref %>" target="_blank" rel="noopener noreferrer">Street View ↗</a><% } %>
+      <a class="btn small" href="<%= propertyUrl(p.id) %>/edit">Edit</a>
     </div>
-  </header>
-  <dl class="house-property-facts">
-    <div><dt>Asking price</dt><dd><%= cost(p.asking_price) %></dd></div>
-    <div><dt>Bedrooms</dt><dd><%= p.beds === 0 ? 'Studio' : p.beds ?? '—' %></dd></div>
-    <div><dt>Bathrooms</dt><dd><%= p.baths ?? '—' %></dd></div>
-    <div><dt>Floor area</dt><dd><%= p.area == null ? '—' : `${p.area} m²` %></dd></div>
-    <div><dt>Eircode</dt><dd><%= p.eircode || '—' %></dd></div>
-    <% if (p.seller_agency) { %><div><dt>Selling agent</dt><dd><%= p.seller_agency %></dd></div><% } %>
-    <div><dt>Stage</dt><dd><span class="house-status" data-status="<%= p.status %>"><%= stages[p.status] || label(p.status) %></span></dd></div>
-  </dl>
-  <% if (p.notes) { %><p class="house-detail"><%= p.notes %></p><% } %>
-  <div class="house-actions house-property-actions">
-    <a class="btn primary" href="<%= newEntry({ property_id: p.id, kind: 'viewing', from: 'property' }) %>"><%- icon.calendar %> Add viewing</a>
-    <a class="btn" href="<%= newEntry({ property_id: p.id, kind: 'offer', from: 'property' }) %>"><%- icon.plus %> Record offer</a>
-    <a class="btn" href="<%= newEntry({ property_id: p.id, kind: 'note', from: 'property' }) %>"><%- icon.note %> Add note</a>
+  </div>
+
+  <div class="house-dossier-grid">
+    <div class="house-print-column">
+      <div class="house-print-wrap">
+        <svg class="house-clasp" viewBox="0 0 64 26" fill="none" aria-hidden="true">
+          <defs>
+            <linearGradient id="brassBody" x1="0" y1="0" x2="0" y2="26" gradientUnits="userSpaceOnUse">
+              <stop offset="0" stop-color="#f3df9e"/>
+              <stop offset="0.45" stop-color="#cda453"/>
+              <stop offset="1" stop-color="#8c6724"/>
+            </linearGradient>
+            <linearGradient id="brassLip" x1="0" y1="10" x2="0" y2="24" gradientUnits="userSpaceOnUse">
+              <stop offset="0" stop-color="#f8eab9"/>
+              <stop offset="0.5" stop-color="#b98e3d"/>
+              <stop offset="1" stop-color="#6e4f19"/>
+            </linearGradient>
+          </defs>
+          <path d="M22 8C22 3.8 25.5 1.5 32 1.5C38.5 1.5 42 3.8 42 8" stroke="#9e7830" stroke-width="2.2" stroke-linecap="round"/>
+          <rect x="10" y="7" width="44" height="15" rx="3.5" fill="url(#brassBody)" stroke="#7c5b1e" stroke-width="1"/>
+          <rect x="12" y="9" width="40" height="3" rx="1.5" fill="rgba(255,250,232,0.55)"/>
+          <rect x="8" y="18" width="48" height="5.5" rx="2.5" fill="url(#brassLip)" stroke="#6c4d17" stroke-width="1"/>
+          <circle cx="20" cy="14" r="1.6" fill="#6c4d17"/>
+          <circle cx="44" cy="14" r="1.6" fill="#6c4d17"/>
+        </svg>
+        <figure class="house-print">
+          <div class="house-print-window">
+            <% if (photoSrc) { %>
+              <img src="<%= photoSrc %>" alt="Main photo of <%= p.title %>">
+              <div class="house-print-glare" aria-hidden="true"></div>
+            <% } else { %>
+              <div class="house-print-placeholder">
+                <span><%= hasDaftListing ? 'Main Daft photo queued' : 'No Daft listing photo' %></span>
+              </div>
+            <% } %>
+            <% if (ber) { %><span class="house-ber-stamp">BER <%= ber %></span><% } %>
+            <% if (photoCount > 1 && photoSrc) { %><span class="house-photo-count">1 / <%= photoCount %></span><% } %>
+          </div>
+          <figcaption class="house-print-caption">
+            <h2 id="house-property-heading"><%= p.title %></h2>
+            <% if (p.eircode) { %><span class="house-print-eircode"><%= p.eircode %></span><% } %>
+          </figcaption>
+        </figure>
+      </div>
+
+      <div class="house-price-bar">
+        <div>
+          <span class="house-context">List price</span>
+          <p class="house-list-price"><%= p.asking_price == null ? 'Price not recorded' : cost(p.asking_price) %></p>
+        </div>
+        <div class="house-price-meta">
+          <span class="house-status" data-status="<%= p.status %>"><%= stages[p.status] || label(p.status) %></span>
+          <% if (tr?.sold_status === 'found' && tr.sold_price) { %>
+            <span class="house-status" data-status="approved">Sold <%= cost(tr.sold_price) %></span>
+          <% } else if (tr?.listing_state === 'removed') { %>
+            <span class="house-status" data-status="declined">Removed · sold watch</span>
+          <% } else if (tr?.listing_state === 'sale_agreed') { %>
+            <span class="house-status" data-status="submitted">Sale agreed</span>
+          <% } %>
+        </div>
+      </div>
+      <% if ((p.address && p.address !== p.title) || p.seller_agency) { %>
+        <p class="house-meta house-dossier-sub">
+          <%= [p.address && p.address !== p.title ? p.address : '', p.seller_agency ? `Agent: ${p.seller_agency}` : ''].filter(Boolean).join(' · ') %>
+        </p>
+      <% } %>
+    </div>
+
+    <div class="house-main-four-wrap">
+      <div class="house-main-four" aria-label="Key property facts">
+        <div class="house-ledger-tile">
+          <span class="house-ledger-label">Bedrooms</span>
+          <strong class="house-ledger-value"><%= p.beds === 0 ? 'Studio' : p.beds != null ? `${p.beds} bed` : '—' %></strong>
+          <span class="house-ledger-sub"><%= [propType, p.area != null ? `${p.area} m²` : ''].filter(Boolean).join(' · ') || 'Details from listing' %></span>
+        </div>
+
+        <a class="house-ledger-tile" href="#listing-analysis" data-tone="<%= bathsInfo.tone %>">
+          <span class="house-ledger-label">Actual bathrooms</span>
+          <strong class="house-ledger-value"><%= bathsInfo.value %></strong>
+          <span class="house-ledger-sub"><%= bathsInfo.sub %></span>
+        </a>
+
+        <a class="house-ledger-tile" href="#broadband" data-tone="<%= bbOk ? (p.broadband.full_fibre ? 'good' : 'neutral') : bbNeedsChoice ? 'warn' : 'neutral' %>">
+          <span class="house-ledger-label">Broadband</span>
+          <strong class="house-ledger-value"><%= bbOk ? (p.broadband.full_fibre ? `Fibre ${formatBroadbandSpeed(p.broadband.max_speed_mbps)}` : p.broadband.tier_label) : bbNeedsChoice ? 'Pick Eircode' : 'Queued' %></strong>
+          <span class="house-ledger-sub"><%= bbOk ? [p.broadband.networks?.[0] || '', p.broadband.cheapest_monthly_eur != null ? `from ${formatBroadbandPrice(p.broadband.cheapest_monthly_eur)}` : ''].filter(Boolean).join(' · ') || 'Checked' : bbNeedsChoice ? 'Tap to confirm address' : 'Checks automatically' %></span>
+        </a>
+
+        <a class="house-ledger-tile" href="#sold-price-estimate" data-tone="<%= tr?.sold_status === 'found' ? 'good' : hasEstimate ? 'good' : 'neutral' %>">
+          <span class="house-ledger-label"><%= tr?.sold_status === 'found' && tr.sold_price ? 'Confirmed sold' : 'Sale estimate' %></span>
+          <strong class="house-ledger-value"><%= tr?.sold_status === 'found' && tr.sold_price ? cost(tr.sold_price) : hasEstimate ? cost(v.mid) : v?.status === 'thin' ? '< 3 comps' : 'Queued' %></strong>
+          <span class="house-ledger-sub"><%= tr?.sold_status === 'found' && tr.sold_date ? `Sold ${entryDate(tr.sold_date)}` : hasEstimate ? `${compactEur(v.low)}–${compactEur(v.high)} · ${v.comparisons.length} comps` : v?.status === 'needs_location' ? 'Add county & area' : 'Daft Sold + PPR' %></span>
+        </a>
+      </div>
+
+      <% if (heatPill || p.commute) { %>
+        <div class="house-area-pills">
+          <% if (heatPill) { %><span class="house-status" data-status="<%= heatPill.status %>"><%= heatPill.text %></span><% } %>
+          <% if (p.commute) { %><a class="house-status" data-status="submitted" href="#commute">7am Beacon: <%= formatCommuteRange(p.commute.am_min, p.commute.am_max) %></a><% } %>
+        </div>
+      <% } %>
+
+      <% if (p.notes) { %><p class="house-detail"><%= p.notes %></p><% } %>
+
+      <div class="house-actions house-property-actions">
+        <a class="btn primary" href="<%= newEntry({ property_id: p.id, kind: 'viewing', from: 'property' }) %>"><%- icon.calendar %> Add viewing</a>
+        <a class="btn" href="<%= newEntry({ property_id: p.id, kind: 'offer', from: 'property' }) %>"><%- icon.plus %> Record offer</a>
+        <a class="btn" href="<%= newEntry({ property_id: p.id, kind: 'note', from: 'property' }) %>"><%- icon.note %> Add note</a>
+      </div>
+    </div>
   </div>
 </section>
 

@@ -197,6 +197,7 @@
   font-weight: 600;
   line-height: 1.3;
   text-align: center;
+  text-decoration: none;
 }
 .house-status[data-status="approved"],
 .house-status[data-status="appointed"],
@@ -524,6 +525,242 @@ a.house-event-title:hover { color: var(--house-accent); text-decoration: underli
 .house-num-filter { width: 125px; }
 .house-photo-checks { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-top: 12px; }
 .house-photo-checks h4 { margin: 0 0 4px; font-size: .88rem; color: var(--house-accent); }
+
+/* Tactile hybrid A+B property dossier hero & recessed card thumbnails */
+.house-dossier {
+  background:
+    radial-gradient(circle at 18% 0%, rgba(255, 255, 255, .75), transparent 55%),
+    repeating-linear-gradient(0deg, rgba(38, 55, 46, .014) 0 1px, transparent 1px 4px),
+    #f5f7ef;
+}
+.house-dossier-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin-bottom: 14px;
+}
+.house-dossier-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.02fr) minmax(0, 1fr);
+  gap: 18px 24px;
+  align-items: start;
+}
+.house-print-wrap {
+  position: relative;
+  padding-top: 12px;
+}
+.house-clasp {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 60px;
+  height: 25px;
+  z-index: 4;
+  filter: drop-shadow(0 3px 3px rgba(38, 55, 46, .28));
+  pointer-events: none;
+}
+.house-print {
+  margin: 0;
+  padding: 10px 10px 12px;
+  background: linear-gradient(180deg, #ffffff 0%, #faf9f3 100%);
+  border: 1px solid #d7d7cc;
+  border-radius: 8px;
+  transform: rotate(-.45deg);
+  box-shadow:
+    0 12px 22px rgba(38, 55, 46, .14),
+    0 2px 5px rgba(38, 55, 46, .09),
+    inset 0 1px 0 rgba(255, 255, 255, .92);
+}
+.house-print-window {
+  position: relative;
+  aspect-ratio: 16 / 10;
+  border-radius: 5px;
+  overflow: hidden;
+  background: #e4ebe0;
+  border: 1px solid rgba(38, 55, 46, .2);
+  box-shadow:
+    inset 0 2px 7px rgba(0, 0, 0, .32),
+    0 1px 0 rgba(255, 255, 255, .85);
+}
+.house-print-window img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.house-print-glare {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(132deg, rgba(255, 255, 255, .18) 0%, rgba(255, 255, 255, .02) 40%, transparent 55%);
+  box-shadow: inset 0 2px 6px rgba(0, 0, 0, .25);
+  pointer-events: none;
+}
+.house-print-placeholder {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  text-align: center;
+  color: var(--house-quiet);
+  font-size: .88rem;
+  background:
+    repeating-linear-gradient(45deg, rgba(38, 91, 67, .035) 0 10px, transparent 10px 20px),
+    #ebf0e6;
+}
+.house-ber-stamp {
+  position: absolute;
+  right: 9px;
+  bottom: 9px;
+  padding: 2px 8px;
+  border: 1.5px solid rgba(182, 42, 32, .8);
+  border-radius: 3px;
+  background: rgba(255, 251, 245, .92);
+  color: #a8251c;
+  font-size: .72rem;
+  font-weight: 800;
+  letter-spacing: .07em;
+  text-transform: uppercase;
+  transform: rotate(-3deg);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, .18);
+}
+.house-ber-stamp-sm {
+  right: 7px;
+  bottom: 7px;
+  padding: 1px 6px;
+  font-size: .66rem;
+}
+.house-photo-count {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(22, 34, 27, .68);
+  color: #fff;
+  font-size: .72rem;
+  font-weight: 600;
+  backdrop-filter: blur(4px);
+}
+.house-print-caption {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px 12px;
+  margin-top: 10px;
+  padding: 0 3px;
+}
+.house-print-caption h2 {
+  margin: 0;
+  font: 400 clamp(1.3rem, 2.4vw, 1.75rem)/1.12 var(--serif);
+  color: var(--house-ink);
+}
+.house-print-eircode {
+  flex: none;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: .78rem;
+  color: var(--house-quiet);
+}
+.house-price-bar {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin-top: 14px;
+  padding: 0 2px;
+}
+.house-list-price {
+  margin: 2px 0 0;
+  font: 400 clamp(2rem, 4vw, 2.6rem)/1 var(--serif);
+  letter-spacing: -.025em;
+  color: #1f3328;
+}
+.house-price-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  align-items: center;
+}
+.house-dossier-sub { margin: 6px 2px 0; }
+.house-main-four {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.house-ledger-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  padding: 12px 13px;
+  border-radius: 12px;
+  border: 1px solid #d4dfd0;
+  background: linear-gradient(180deg, #ffffff 0%, #f4f7ef 100%);
+  box-shadow:
+    0 2px 5px rgba(38, 55, 46, .07),
+    inset 0 1px 0 #ffffff;
+  color: var(--house-ink);
+  text-decoration: none;
+}
+a.house-ledger-tile:hover {
+  border-color: var(--house-accent);
+  background: linear-gradient(180deg, #ffffff 0%, #ebf2e5 100%);
+}
+.house-ledger-tile[data-tone="warn"] {
+  border-color: #e4c9a6;
+  background: linear-gradient(180deg, #fffdf9 0%, #faf0e2 100%);
+}
+.house-ledger-tile[data-tone="good"] {
+  border-color: #c5dcc6;
+  background: linear-gradient(180deg, #ffffff 0%, #eef6ee 100%);
+}
+.house-ledger-label {
+  font-size: .74rem;
+  font-weight: 700;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+  color: var(--house-quiet);
+}
+.house-ledger-value {
+  font-size: 1.06rem;
+  font-weight: 700;
+  line-height: 1.2;
+  color: #1f3328;
+}
+.house-ledger-sub {
+  font-size: .78rem;
+  line-height: 1.32;
+  color: var(--house-quiet);
+}
+.house-card-photo {
+  display: block;
+  position: relative;
+  margin: 10px 0 8px;
+  padding: 5px;
+  border-radius: 10px;
+  background: #ffffff;
+  border: 1px solid #d4ddd0;
+  box-shadow:
+    0 3px 8px rgba(38, 55, 46, .1),
+    inset 0 1px 0 #ffffff;
+}
+.house-card-photo img {
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  object-fit: cover;
+  display: block;
+  border-radius: 6px;
+  box-shadow: inset 0 1px 4px rgba(0, 0, 0, .24);
+}
+
+@media (max-width: 780px) {
+  .house-dossier-grid { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  .house-print { transform: rotate(-.35deg); }
+}
 
 @media (max-width: 720px) {
   .house-photo-checks { grid-template-columns: 1fr; }

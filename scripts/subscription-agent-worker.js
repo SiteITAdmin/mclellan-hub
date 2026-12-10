@@ -119,13 +119,42 @@ async function processJob(job) {
 
   if (p.task === 'daft_check') {
     const res = await daft.checkListingStatus(p.url);
+    let mainPhoto = null;
+    if (p.needPhoto && res.listing?.images?.length) {
+      const thumb = await daft.fetchMainThumbnail(res.listing.images);
+      if (thumb) {
+        const { imageMime } = require('../lib/subscription-agent');
+        mainPhoto = {
+          mime: imageMime(thumb.buf) || 'image/jpeg',
+          data: thumb.buf.toString('base64'),
+          sourceUrl: thumb.sourceUrl,
+        };
+      }
+    }
     await api('/api/subscription-agent/worker/complete', {
       job_id: job.id,
       claim_token: job.claim_token,
-      output: JSON.stringify(res),
+      output: JSON.stringify(mainPhoto ? { ...res, main_photo: mainPhoto } : res),
       meta: { runner: 'daft-worker', model: 'http', status: res.status },
     });
-    console.log(`[subscription-agent-worker] completed ${job.feature} ${job.id} (daft_check: ${res.status})`);
+    console.log(`[subscription-agent-worker] completed ${job.feature} ${job.id} (daft_check: ${res.status}${mainPhoto ? ' +photo' : ''})`);
+    return;
+  }
+
+  if (p.task === 'daft_photo') {
+    const images = Array.isArray(p.images) ? p.images : [];
+    const thumb = await daft.fetchMainThumbnail(images);
+    const { imageMime } = require('../lib/subscription-agent');
+    const out = thumb
+      ? { ok: true, mime: imageMime(thumb.buf) || 'image/jpeg', data: thumb.buf.toString('base64'), sourceUrl: thumb.sourceUrl }
+      : { ok: false };
+    await api('/api/subscription-agent/worker/complete', {
+      job_id: job.id,
+      claim_token: job.claim_token,
+      output: JSON.stringify(out),
+      meta: { runner: 'daft-worker', model: 'http', ok: out.ok },
+    });
+    console.log(`[subscription-agent-worker] completed ${job.feature} ${job.id} (daft_photo: ${out.ok ? 'saved' : 'none'})`);
     return;
   }
 

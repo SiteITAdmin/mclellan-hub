@@ -47,7 +47,66 @@ const cost = amount => amount == null || amount === '' ? '—' : currency.format
 const label = value => String(value || '').replaceAll('_', ' ').replace(/^./, c => c.toUpperCase());
 const entryDate = day => day ? dateLabel.format(new Date(`${day}T12:00:00Z`)) : '';
 const propertyUrl = id => `${BASE}/properties/${encodeURIComponent(id)}`;
+const propertyPhotoUrl = p => p?.has_photo
+  ? `${BASE}/properties/${encodeURIComponent(p.id)}/photo${p.photo_updated_at ? `?v=${p.photo_updated_at}` : ''}`
+  : '';
 const entryUrl = id => `${BASE}/entry/${encodeURIComponent(id)}`;
+
+function actualBathrooms(p, analysis = null) {
+  const pr = analysis?.photo_result || null;
+  const full = pr?.full_bathrooms_visible ?? p?.full_bathrooms_visible ?? null;
+  const wc = pr?.wc_only_visible ?? p?.wc_only_visible ?? null;
+  const verdict = pr?.bathroom_verdict || p?.bathroom_verdict || '';
+  const listed = p?.baths ?? analysis?.baths ?? null;
+  const signals = analysis?.signals || p?.listing_signals || [];
+
+  if (Number.isInteger(full) && full >= 0) {
+    if (Number.isInteger(wc) && wc > 0) {
+      return {
+        value: `${full} full + ${wc} WC`,
+        sub: listed != null ? `Photo checked · listed ${listed}` : 'Photo checked',
+        tone: full < 2 ? 'warn' : 'good',
+      };
+    }
+    return {
+      value: `${full} full bath${full === 1 ? '' : 's'}`,
+      sub: listed != null && listed !== full ? `Photo checked · listed ${listed}` : 'Photo verified',
+      tone: full >= 2 ? 'good' : 'neutral',
+    };
+  }
+  if (verdict === 'one_full_plus_wc') {
+    return {
+      value: '1 full + 1 WC',
+      sub: listed != null ? `Photo checked · listed ${listed}` : 'Photo checked',
+      tone: 'warn',
+    };
+  }
+  if (verdict === 'two_plus_full') {
+    return { value: '2+ full baths', sub: 'Photo verified', tone: 'good' };
+  }
+  if (verdict === 'one_full_only') {
+    return {
+      value: '1 full bath',
+      sub: listed != null && listed > 1 ? `Photo checked · listed ${listed}` : 'Photo verified',
+      tone: 'neutral',
+    };
+  }
+  if (signals.some(s => s.key === 'bathroom_wc_only')) {
+    return {
+      value: listed != null ? `${listed} listed (WC?)` : 'WC noted',
+      sub: 'Check photos to verify',
+      tone: 'warn',
+    };
+  }
+  if (listed != null) {
+    return {
+      value: `${listed} bath${listed === 1 ? '' : 's'}`,
+      sub: 'Listed on Daft',
+      tone: 'neutral',
+    };
+  }
+  return { value: '—', sub: 'Not recorded', tone: 'neutral' };
+}
 
 function requireAuth(req, res, next) {
   if (req.portfolioUser === 'douglas' && req.session?.adminUser === 'douglas') return next();
@@ -186,12 +245,20 @@ function model(screen, filter = {}) {
   const missingBroadbandCount = data.properties.filter(p => p.broadband?.status !== 'ok' && (p.eircode || p.address || p.title)).length;
   const comparisonIds = [...new Set([filter.compare].flat().filter(id => propertiesById.has(id)))];
   const comparison = comparisonIds.map(id => propertiesById.get(id));
+  const valuationsById = new Map();
+  if (screen === 'properties') {
+    for (const p of visibleProperties) {
+      if (p.has_valuation) {
+        try { valuationsById.set(p.id, valuation.get(p)); } catch {}
+      }
+    }
+  }
 
   return {
-    ...data, screen, tabs, base: BASE, today, propertiesById, events, archived, activeProperties, viewings, upcoming, offers,
+    ...data, screen, tabs, base: BASE, today, propertiesById, valuationsById, events, archived, activeProperties, viewings, upcoming, offers,
     nextActions, overdue, checklist, stage, search, minPrice, maxPrice, minBeds, minBaths, maxCommute, minBroadband, listingStatus,
     hiddenNoBaths, hiddenNoCommute, hiddenNoBroadband, missingCommuteCount, missingBroadbandCount,
-    visibleProperties, comparison, cost, label, entryDate, gmailUrl: house.getGmailUrl, propertyUrl,
+    visibleProperties, comparison, cost, label, entryDate, gmailUrl: house.getGmailUrl, propertyUrl, propertyPhotoUrl, actualBathrooms,
     entryUrl, linkUrl, listingLabel, streetViewUrl, commuteDirectionsUrl: commute.directionsUrl, formatCommuteRange: commute.formatRange, workplace: commute.WORKPLACE,
     formatBroadbandSpeed: broadband.formatSpeed, formatBroadbandPrice: broadband.formatPrice, switcherBroadbandUrl: broadband.switcherUrl, eircodeFinderUrl: broadband.FINDER_URL,
     newEntry, byDay,
@@ -251,6 +318,16 @@ function showProperty(req, res, locals = {}) {
     ...locals,
   });
 }
+router.get(`${BASE}/properties/:id/photo`, (req, res) => {
+  const photo = listing.getPropertyPhoto(req.params.id);
+  if (!photo || !photo.data) return res.status(404).send('Photo not found');
+  const etag = `"house-photo-${photo.property_id}-${photo.updated_at}"`;
+  if (req.headers['if-none-match'] === etag) return res.status(304).end();
+  res.set('Content-Type', photo.mime || 'image/jpeg');
+  res.set('Cache-Control', 'private, max-age=86400');
+  res.set('ETag', etag);
+  res.send(photo.data);
+});
 router.get(`${BASE}/properties/:id`, (req, res) => showProperty(req, res));
 router.get(`${BASE}/properties/:id/edit`, (req, res) => {
   const data = model('property-editor');

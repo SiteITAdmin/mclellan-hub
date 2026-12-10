@@ -111,7 +111,10 @@
              const tr = p.tracking;
              const tb = tr ? TRACK_BADGE[tr.listing_state] : null;
              const pc = tr?.latest_price_change;
-             const pcDelta = pc && Number(pc.old_value) > 0 && Number(pc.new_value) > 0 ? Number(pc.new_value) - Number(pc.old_value) : null; %>
+             const pcDelta = pc && Number(pc.old_value) > 0 && Number(pc.new_value) > 0 ? Number(pc.new_value) - Number(pc.old_value) : null;
+             const cardPhoto = propertyPhotoUrl(p);
+             const cardBaths = actualBathrooms(p);
+             const cardVal = typeof valuationsById !== 'undefined' ? valuationsById.get(p.id) : null; %>
           <article class="house-property-card">
             <div class="house-property-status">
               <span class="house-status" data-status="<%= p.status %>"><%= stages[p.status] || label(p.status) %></span>
@@ -119,14 +122,22 @@
                 <label class="house-check"><input type="checkbox" name="compare" value="<%= p.id %>" <% if (comparison.some(c => c.id === p.id)) { %>checked<% } %>> Compare<span class="sr-only"> <%= p.title %></span></label>
               <% } %>
             </div>
+            <% if (cardPhoto) { %>
+              <a class="house-card-photo" href="<%= propertyUrl(p.id) %>" aria-label="View <%= p.title %>">
+                <img src="<%= cardPhoto %>" alt="<%= p.title %>" loading="lazy">
+                <% if (p.listing_ber) { %><span class="house-ber-stamp house-ber-stamp-sm">BER <%= p.listing_ber %></span><% } %>
+              </a>
+            <% } %>
             <h3><a href="<%= propertyUrl(p.id) %>"><%= p.title %></a></h3>
             <% if (p.address && p.address !== p.title) { %><p class="house-meta"><%= p.address %></p><% } %>
             <div class="house-property-price">
               <strong><%= p.asking_price == null ? 'Price not recorded' : cost(p.asking_price) %></strong>
-              <span class="house-meta"><%= [p.beds == null ? '' : p.beds === 0 ? 'Studio' : `${p.beds} bed`, p.baths == null ? '' : `${p.baths} bath`, p.area == null ? '' : `${p.area} m²`].filter(Boolean).join(' · ') %></span>
+              <span class="house-meta"><%= [p.beds == null ? '' : p.beds === 0 ? 'Studio' : `${p.beds} bed`, cardBaths.value !== '—' ? cardBaths.value : '', p.area == null ? '' : `${p.area} m²`].filter(Boolean).join(' · ') %></span>
             </div>
             <% if (tr?.sold_status === 'found' && tr.sold_price) { %>
               <p class="house-meta"><strong>Sold: <%= cost(tr.sold_price) %></strong><%= tr.sold_date ? ` (${entryDate(tr.sold_date)})` : '' %></p>
+            <% } else if (cardVal?.status === 'ready' && Number.isFinite(cardVal.mid)) { %>
+              <p class="house-meta">Sale est.: <strong><%= cost(cardVal.mid) %></strong> (<%= cost(cardVal.low) %>–<%= cost(cardVal.high) %>)</p>
             <% } %>
             <% if (p.seller_agency) { %><p class="house-meta">Agent: <%= p.seller_agency %></p><% } %>
             <% if (p.commute) { %>
