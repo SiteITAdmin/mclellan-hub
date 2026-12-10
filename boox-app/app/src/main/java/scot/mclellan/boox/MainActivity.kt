@@ -207,48 +207,74 @@ class MainActivity : Activity() {
         val guidance = task?.optJSONObject("guidance")
         val help = guidance?.optJSONObject("help")
         val body = column()
-        fun section(name: String, values: List<String>) {
-            if (values.isNotEmpty()) { body.addView(text(name, 22, true)); lines(body, values) }
-        }
-        fun cited(line: JSONObject?) {
+        fun cited(parent: LinearLayout, line: JSONObject?) {
             if (line == null) return
-            if (line.optString("text").isNotBlank()) body.addView(text(line.optString("text")))
+            if (line.optString("text").isNotBlank()) parent.addView(text(line.optString("text")))
             line.array("sources").objects().forEach { source ->
-                val r = row()
-                r.addView(button("Source: ${source.optString("title")}") {
-                    val uri = android.net.Uri.parse("https://douglas.mclellan.scot/crm/${task?.optString("space")}/sources/${android.net.Uri.encode(source.optString("id"))}")
-                    runCatching { startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, uri)) }
-                        .onFailure { Toast.makeText(this, "Open the source in the Hub when online.", Toast.LENGTH_LONG).show() }
-                }); body.addView(r)
+                parent.addView(TextView(this).apply {
+                    text = android.text.SpannableString("Source: ${source.optString("title")}").apply {
+                        setSpan(android.text.style.UnderlineSpan(), 8, length, 0)
+                    }
+                    textSize = 14f; setTextColor(Color.BLACK); maxLines = 1
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                    setPadding(dp(4), dp(5), 0, dp(5))
+                    isClickable = true; isFocusable = true
+                    setOnClickListener {
+                        val uri = android.net.Uri.parse("https://douglas.mclellan.scot/crm/${task?.optString("space")}/sources/${android.net.Uri.encode(source.optString("id"))}")
+                        runCatching { startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, uri)) }
+                            .onFailure { Toast.makeText(this@MainActivity, "Open the source in the Hub when online.", Toast.LENGTH_LONG).show() }
+                    }
+                })
             }
         }
-        fun citedSection(name: String, values: JSONArray) {
-            if (values.length() > 0) { body.addView(text(name, 22, true)); values.objects().forEach { cited(it) } }
+        fun fold(name: String, fill: (LinearLayout) -> Unit) {
+            val inner = column().apply { visibility = View.GONE; setPadding(dp(8), 0, 0, dp(6)) }
+            fill(inner)
+            if (inner.childCount == 0) return
+            val header = text("▸  $name", 21, true).apply {
+                isClickable = true; isFocusable = true
+                setPadding(0, dp(11), 0, dp(11))
+                setOnClickListener {
+                    val open = inner.visibility != View.VISIBLE
+                    inner.visibility = if (open) View.VISIBLE else View.GONE
+                    text = "${if (open) "▾" else "▸"}  $name"
+                }
+            }
+            body.addView(View(this).apply { setBackgroundColor(Color.BLACK) }, LinearLayout.LayoutParams(-1, dp(1)))
+            body.addView(header); body.addView(inner)
         }
+        fun citedList(values: JSONArray): (LinearLayout) -> Unit = { p -> values.objects().forEach { cited(p, it) } }
         if ((guidance?.optLong("writtenAt", 0) ?: 0) > 0) body.addView(text("Written: ${stamp(guidance!!.optLong("writtenAt"))}", 15))
         if (guidance?.optString("state") == "failed") body.addView(text("Could not write the latest guidance. ${guidance.optString("error")}"))
         else if (guidance?.optString("state") == "waiting" || guidance?.optBoolean("outdated") == true) body.addView(text("Updated guidance is being prepared."))
         if (help == null) body.addView(text("No guidance saved yet. Sync again after the Hub has prepared it."))
         else {
-            section("Help with this", listOf(help.optString("gist")).filter { it.isNotBlank() })
+            if (help.optString("gist").isNotBlank()) { body.addView(text("Help with this", 22, true)); body.addView(text(help.optString("gist"))) }
             val should = help.optJSONObject("should")
-            body.addView(text(when (should?.optString("verdict")) { "do" -> "Worth doing"; "skip" -> "May not be needed"; else -> "Check first" }, 22, true)); cited(should)
-            if (help.optJSONObject("behind")?.optString("text")?.isNotBlank() == true) { body.addView(text("What's really going on", 22, true)); cited(help.optJSONObject("behind")) }
-            citedSection("Options", help.array("options"))
-            section("The Hub would", listOf(help.optString("recommend")).filter { it.isNotBlank() })
-            body.addView(text("This is the Hub's own reading of the context and tools. Check it before relying on it.", 15))
-            citedSection("How to do it", help.array("steps"))
-            body.addView(text("Steps without a source are general know-how.", 15))
-            citedSection("What you already have", help.array("have"))
-            section("Not in the Hub", help.array("missing").strings())
-            help.optJSONObject("draft")?.let { draft ->
-                section("Draft", listOf(draft.optString("to"), draft.optString("subject")).filter { it.isNotBlank() })
-                body.addView(text(draft.optString("body")).apply { setTextIsSelectable(true) })
-                cited(draft)
-                body.addView(text("Nothing is sent for you. Square brackets mark details missing from your records.", 15))
+            body.addView(text(when (should?.optString("verdict")) { "do" -> "Worth doing"; "skip" -> "May not be needed"; else -> "Check first" }, 22, true)); cited(body, should)
+            fold("What's really going on") { p -> if (help.optJSONObject("behind")?.optString("text")?.isNotBlank() == true) cited(p, help.optJSONObject("behind")) }
+            fold("Options", citedList(help.array("options")))
+            fold("The Hub would") { p ->
+                if (help.optString("recommend").isNotBlank()) {
+                    p.addView(text(help.optString("recommend")))
+                    p.addView(text("This is the Hub's own reading of the context and tools. Check it before relying on it.", 15))
+                }
             }
-            if (help.array("with").length() > 0) body.addView(text("Part of the same job", 22, true))
-            help.array("with").objects().forEach { other -> taskRow(body, other.optString("id"), other.optString("title")) }
+            fold("How to do it") { p ->
+                citedList(help.array("steps"))(p)
+                if (p.childCount > 0) p.addView(text("Steps without a source are general know-how.", 15))
+            }
+            fold("What you already have", citedList(help.array("have")))
+            fold("Not in the Hub") { p -> lines(p, help.array("missing").strings()) }
+            help.optJSONObject("draft")?.let { draft ->
+                fold("Draft") { p ->
+                    lines(p, listOf(draft.optString("to"), draft.optString("subject")).filter { it.isNotBlank() })
+                    p.addView(text(draft.optString("body")).apply { setTextIsSelectable(true) })
+                    cited(p, draft)
+                    p.addView(text("Nothing is sent for you. Square brackets mark details missing from your records.", 15))
+                }
+            }
+            fold("Part of the same job") { p -> help.array("with").objects().forEach { other -> taskRow(p, other.optString("id"), other.optString("title")) } }
         }
         dialog(task?.optString("title") ?: title, body)
     }
