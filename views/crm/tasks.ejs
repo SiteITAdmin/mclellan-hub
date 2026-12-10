@@ -15,7 +15,7 @@
 <div class="title-row">
   <div>
     <h1>Tasks</h1>
-    <p class="subline"><%= space === 'work' ? 'Work' : 'Personal' %> tasks, synced with Google every 15 minutes. Last sync: <%= sync?.last_ok ? ago(sync.last_ok) : 'not yet' %>.</p>
+    <p class="subline"><%= space === 'work' ? 'Work' : 'Personal' %> tasks, synced with Google Tasks (each project has its own list; Hub edits push within seconds, full check every 15 minutes). Last sync: <%= sync?.last_ok ? ago(sync.last_ok) : 'not yet' %>.</p>
   </div>
   <div class="acts">
     <form class="inline-form" method="post" action="/crm/<%= space %>/tasks/sync"><button class="btn small">Sync now</button></form>

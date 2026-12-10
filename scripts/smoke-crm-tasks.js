@@ -39,8 +39,30 @@ async function effect(operation, request, fn) {
       const list = await effect('list.insert', body, () => real.tasklists.insert({ requestBody: body }, opt));
       lists.push({ id: list.id, title: space });
     }
-    const api = { tasks: real.tasks, tasklists: { list: async () => ({ data: { items: lists } }), insert: () => { throw new Error('Unexpected list create'); } } };
+    const createdLists = [...lists];
+    const api = {
+      tasks: real.tasks,
+      tasklists: {
+        list: async () => ({ data: { items: createdLists } }),
+        insert: async p => {
+          const body = { title: `Hub sync test ${p.requestBody.title} ${uuid().slice(0, 6)}` };
+          const list = await effect('list.insert', body, () => real.tasklists.insert({ requestBody: body }, opt));
+          const mapped = { id: list.id, title: p.requestBody.title };
+          createdLists.push(mapped);
+          lists.push(mapped);
+          return { data: mapped };
+        },
+        patch: async p => {
+          const existing = createdLists.find(l => l.id === p.tasklist);
+          if (existing) existing.title = p.requestBody.title;
+          return { data: existing || p.requestBody };
+        },
+      },
+    };
     const run = () => sync.run({ api });
+    const review = require('../lib/crm/review');
+    const taskJobs = require('../lib/crm/task-jobs');
+    const proj = review.createProject('work', 'Smoke Project');
     const t = tasks.create('work', { title: 'Hub sync verification', notes: 'Temporary synthetic task', due: '2026-11-02' });
     const personal = tasks.create('personal', { title: 'Personal sync verification' });
     await run();
@@ -50,6 +72,28 @@ async function effect(operation, request, fn) {
     assert.equal(remote.title, t.title); assert.equal(remote.due.slice(0, 10), '2026-11-02');
     assert.match(remote.notes, new RegExp(t.id));
     assert.equal(tasks.get(personal.id).google_list_id, lists[1].id);
+    const projListId = crm().prepare('SELECT google_list_id FROM projects WHERE id = ?').get(proj.id).google_list_id;
+    assert.ok(projListId);
+    // Test project list move + job parent/subtasks on real Google Tasks API.
+    const step1 = tasks.create('work', { title: 'Smoke step 1', projectId: proj.id });
+    const step2 = tasks.create('work', { title: 'Smoke step 2', projectId: proj.id });
+    const jobId = uuid();
+    crm().prepare("INSERT INTO task_jobs (id, space, title, goal, made_by) VALUES (?, 'work', 'Smoke Job', 'Verify parent and subtasks', 'model')").run(jobId);
+    taskJobs.addByHand(step1.id, jobId);
+    taskJobs.addByHand(step2.id, jobId);
+    await run();
+    const syncedJob = taskJobs.get(jobId);
+    assert.equal(syncedJob.google_list_id, projListId);
+    const remoteStep1 = (await real.tasks.get({ tasklist: projListId, task: tasks.get(step1.id).google_id }, opt)).data;
+    assert.equal(remoteStep1.parent, syncedJob.google_id);
+    assert.match(remoteStep1.notes, /Project: Smoke Project/);
+    assert.match(remoteStep1.notes, /Job: Smoke Job/);
+    // Dissolve job cleanly without losing surviving step.
+    tasks.edit(step2.id, { status: 'deleted' });
+    await run();
+    assert.equal(taskJobs.get(jobId).google_id, null);
+    const survivingStep1 = (await real.tasks.get({ tasklist: projListId, task: tasks.get(step1.id).google_id }, opt)).data;
+    assert.ok(!survivingStep1.deleted && !survivingStep1.parent);
     tasks.edit(t.id, { title: 'Edited in the Hub', due: '' }); await run();
     remote = (await real.tasks.get(params, opt)).data; assert.equal(remote.title, 'Edited in the Hub'); assert.ok(!remote.due);
     await effect('task.patch', params, () => real.tasks.patch({ ...params, requestBody: { title: 'Edited in Google', status: 'completed' } }, opt));

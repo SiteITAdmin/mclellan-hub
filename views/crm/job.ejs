@@ -69,7 +69,10 @@
       <% for (const r of job.removed) { %><p><a href="/crm/<%= space %>/tasks/<%= r.id %>"><%= r.title %></a><small class="task-via"><%= r.removed_by === 'douglas' ? 'By you' : 'By the Hub: it only shared an email or meeting' %></small></p>
         <form method="post" action="/crm/<%= space %>/jobs/<%= job.id %>/putback"><input type="hidden" name="task" value="<%= r.id %>"><button class="btn small">Put back</button></form><% } %>
     </div><% } %>
-    <div class="panel"><div class="panel-head"><h2>Google Tasks</h2></div><p class="subline">Each step stays its own task in Google Tasks. Only the Hub and your calendar show them as one job.</p></div>
+    <div class="panel"><div class="panel-head"><h2>Google Tasks</h2></div>
+      <% if (job.sync_error) { %><p class="flash bad"><%= job.sync_error %></p><% } %>
+      <p class="subline">Synced as a parent task in Google Tasks<% if (job.googleList) { %> (list: <strong><%= job.googleList %></strong>)<% } %>, with its open steps nested underneath as subtasks.</p>
+    </div>
   </div>
 </section>
 <%- include('_agent-runs', { targetType: 'job', actionUrl: `/crm/${space}/jobs/${job.id}/hand-to-bot` }) %>

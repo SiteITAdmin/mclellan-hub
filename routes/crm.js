@@ -718,11 +718,14 @@ router.post('/crm/:space/tasks', spaceParam, requireSameOrigin, writeLimiter, (r
 });
 
 router.post('/crm/:space/tasks/sync', spaceParam, requireSameOrigin, writeLimiter, (req, res) => {
-  const jobs = require('../lib/jobs');
-  const hub = require('../lib/db').hub();
-  if (jobs.hasPending('crm_tasks_sync')) hub.prepare("UPDATE system_jobs SET run_at = unixepoch() WHERE type = 'crm_tasks_sync' AND status = 'pending'").run();
-  else jobs.scheduleJob('crm_tasks_sync', {}, null, 'crm_tasks_ui');
-  flash(req, 'Sync queued. It will run on the next minute tick.');
+  const pushed = require('../lib/crm/tasks-sync').pushSoon({ immediate: true });
+  if (!pushed) {
+    const jobs = require('../lib/jobs');
+    const hub = require('../lib/db').hub();
+    if (jobs.hasPending('crm_tasks_sync')) hub.prepare("UPDATE system_jobs SET run_at = unixepoch() WHERE type = 'crm_tasks_sync' AND status = 'pending'").run();
+    else jobs.scheduleJob('crm_tasks_sync', {}, null, 'crm_tasks_ui');
+  }
+  flash(req, pushed ? 'Syncing with Google Tasks now.' : 'Sync queued. It will run on the next minute tick.');
   res.redirect(`/crm/${req.params.space}/tasks`);
 });
 

@@ -61,9 +61,9 @@
       <% if (blocks.some(b => b.pinned)) { %><form method="post" action="/crm/<%= space %>/tasks/<%= t.id %>/unpin"><button class="btn small">Let the Hub choose the time</button></form><% } %>
       <p class="subline">It moves by itself as your diary changes. Drag it in Google Calendar to keep it at a time you choose.</p>
     </div><% } %>
-    <div class="panel"><div class="panel-head"><h2>Google Tasks</h2></div><p><%= t.pending ? 'Changes are waiting to sync.' : 'Synced.' %></p><p class="subline">Last synced <%= t.synced_at ? ago(t.synced_at) : 'not yet' %>.</p></div>
-    <% if (t.status !== 'deleted') { %><details class="panel"><summary>Delete task</summary><p>This also deletes the task in Google at the next sync.</p><form method="post" action="/crm/<%= space %>/tasks/<%= t.id %>/delete"><input type="hidden" name="revision" value="<%= t.revision %>"><button class="btn" type="submit">Delete from both places</button></form></details><% } %>
-  <% } else { %><div class="panel"><div class="panel-head"><h2>One task, both places</h2></div><p>It will appear in your <%= space === 'work' ? 'Work' : 'Personal' %> Google Tasks list. Edit it or tick it off here or there.</p></div><% } %>
+    <div class="panel"><div class="panel-head"><h2>Google Tasks</h2></div><p><%= t.pending ? 'Changes are pushing to Google.' : 'Synced.' %><% if (t.googleList) { %> List: <strong><%= t.googleList %></strong>.<% } %></p><p class="subline">Last synced <%= t.synced_at ? ago(t.synced_at) : 'not yet' %>.</p></div>
+    <% if (t.status !== 'deleted') { %><details class="panel"><summary>Delete task</summary><p>This also deletes the task in Google within seconds.</p><form method="post" action="/crm/<%= space %>/tasks/<%= t.id %>/delete"><input type="hidden" name="revision" value="<%= t.revision %>"><button class="btn" type="submit">Delete from both places</button></form></details><% } %>
+  <% } else { %><div class="panel"><div class="panel-head"><h2>One task, both places</h2></div><p>It will appear in its project’s Google Tasks list (or <%= space === 'work' ? 'Work' : 'Personal' %> if not in a project). Edit it or tick it off here or there.</p></div><% } %>
   </div>
 </section>
 <% if (t.id && t.status !== 'deleted') { %><%- include('_agent-runs', { targetType: 'task', actionUrl: `/crm/${space}/tasks/${t.id}/hand-to-bot` }) %><% } %>
