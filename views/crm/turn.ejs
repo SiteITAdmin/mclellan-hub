@@ -1,0 +1,121 @@
+<%- include('_top') %>
+<% const t = turn; const s = t.score; const n = t.items.length; const spaceName = sp => sp === 'work' ? 'Work' : sp === 'personal' ? 'Personal' : ''; %>
+<div class="title-row">
+  <div>
+    <h1>Your turn</h1>
+    <p class="subline" data-turn-summary><% if (n) { %><strong data-turn-count><%= n %></strong> to clear · about <span data-turn-minutes><%= t.minutes %></span> min. One at a time; the Hub does the rest.<% } else { %>Nothing is waiting on you.<% } %></p>
+  </div>
+</div>
+
+<section class="grid first" aria-label="This week"><div class="panel s12 turn-week">
+  <div class="turn-days" aria-label="Days cleared this week">
+    <% for (const d of s.weekDays) { %><span class="turn-day<%= d.cleared ? ' cleared' : '' %><%= d.today ? ' today' : '' %><%= d.future ? ' future' : '' %>" title="<%= d.day %>"><%= d.name.slice(0, 2) %></span><% } %>
+  </div>
+  <div class="turn-score">
+    <div><strong data-turn-days><%= s.days %></strong> of <%= s.target %> days this week · <strong data-turn-cleared><%= s.cleared %></strong> cleared</div>
+    <div class="meta"><%= [s.best ? `Best week: ${s.best} cleared` : '', s.weeksOnTarget ? `${s.weeksOnTarget} ${s.weeksOnTarget === 1 ? 'week' : 'weeks'} in a row on target` : ''].filter(Boolean).join(' · ') || 'A day counts once you have looked and the queue is empty.' %></div>
+  </div>
+</div></section>
+
+<% if (t.errors.length) { %>
+<div class="status-list today-alerts" role="status">
+  <% for (const e of t.errors) { %><div class="status-item bad">Couldn't read <%= e.kind %>: <%= e.error %>. Those items may be missing below.</div><% } %>
+</div>
+<% } %>
+
+<% if (n) { %>
+<section class="grid" aria-label="Waiting on you"><div class="s12 turn-stack" data-turn-stack>
+  <% t.items.forEach((it, i) => { %>
+  <article class="panel turn-card" data-async-row data-turn-key="<%= it.key %>">
+    <div class="turn-card-head">
+      <span class="turn-kind"><%= it.label %></span>
+      <% if (it.space) { %><span class="pill space-<%= it.space %>"><%= spaceName(it.space) %></span><% } %>
+      <span class="turn-pos"><span data-turn-pos><%= i + 1 %></span> of <span data-turn-of><%= n %></span></span>
+    </div>
+    <h2 class="turn-title"><%= it.title %></h2>
+    <% if (it.quote) { %><blockquote class="turn-quote">“<%= it.quote %>”</blockquote><% } %>
+    <% if (it.detail) { %><p class="turn-detail"><%= it.detail %></p><% } %>
+    <% if (it.link) { %><p class="turn-detail"><a href="<%= it.link.href %>"><%= it.link.label %></a></p><% } %>
+    <div class="turn-acts">
+      <% for (const a of it.actions) { %>
+        <% if (a.href) { %><a class="btn<%= a.primary ? ' primary' : '' %>" href="<%= a.href %>"><%= a.label %></a>
+        <% } else { %><form method="post" action="<%= a.action %>" data-async="remove">
+          <% for (const [k, v] of Object.entries(a.fields || {})) { %><input type="hidden" name="<%= k %>" value="<%= v %>"><% } %>
+          <input type="hidden" name="back" value="/crm/turn">
+          <button class="btn<%= a.primary ? ' primary' : '' %>"><%= a.label %></button>
+        </form><% } %>
+      <% } %>
+      <button type="button" class="btn text" data-turn-skip>Skip for now</button>
+    </div>
+    <p class="turn-waiting meta">Waiting <%= ago(it.waitingSince) %></p>
+  </article>
+  <% }) %>
+</div></section>
+<% } %>
+
+<section class="grid" aria-label="Done" data-turn-done <%= n ? 'hidden' : '' %>><div class="panel s12 turn-done">
+  <h2>Done for today.</h2>
+  <% if (t.caused.lines.length) { %>
+    <p>Your <%= t.caused.answers %> <%= t.caused.answers === 1 ? 'answer' : 'answers' %> this week led to <%= t.caused.lines.join(', ') %>.</p>
+  <% } else { %>
+    <p>Anything new that needs you will appear here and in Today.</p>
+  <% } %>
+</div></section>
+
+<% if (n && t.caused.lines.length) { %>
+<p class="turn-caused meta">This week your answers led to <%= t.caused.lines.join(', ') %>.</p>
+<% } %>
+
+<details class="today-more">
+  <summary>Weekly target and the work-inbox reminder</summary>
+  <div class="panel turn-settings">
+    <form method="post" action="/crm/turn/target" class="inline-form">
+      <label>Days a week to clear the queue
+        <select class="input" name="target"><% for (let d = 1; d <= 7; d++) { %><option value="<%= d %>" <%= d === s.target ? 'selected' : '' %>><%= d %></option><% } %></select>
+      </label>
+      <button class="btn small">Save</button>
+    </form>
+    <p class="meta">On weekdays, if anything is waiting and you haven't cleared the queue that day, one email goes to your work inbox from 10:00 at the first moment no meeting is on (by 15:00 at the latest, never after 17:00). It has the count, the time it should take, a neutral link and your score. It never names what is waiting.</p>
+  </div>
+</details>
+
+<script>
+(() => {
+  const stack = document.querySelector('[data-turn-stack]');
+  if (!stack) return;
+  const done = document.querySelector('[data-turn-done]');
+  const cards = () => [...stack.querySelectorAll('.turn-card')];
+  const renumber = () => {
+    const list = cards();
+    list.forEach((c, i) => {
+      c.querySelector('[data-turn-pos]').textContent = i + 1;
+      c.querySelector('[data-turn-of]').textContent = list.length;
+    });
+  };
+  const sync = async () => {
+    try {
+      const res = await fetch('/crm/turn/state', { headers: { Accept: 'application/json' }, credentials: 'same-origin' });
+      const s = await res.json();
+      const set = (sel, v) => { const el = document.querySelector(sel); if (el) el.textContent = v; };
+      set('[data-turn-count]', s.count);
+      set('[data-turn-minutes]', s.minutes);
+      set('[data-turn-days]', s.score.days);
+      set('[data-turn-cleared]', s.score.cleared);
+      if (!s.count) window.location.reload();
+    } catch (_) {}
+  };
+  stack.addEventListener('click', e => {
+    const skip = e.target.closest('[data-turn-skip]');
+    if (!skip) return;
+    const card = skip.closest('.turn-card');
+    stack.appendChild(card);
+    renumber();
+  });
+  new MutationObserver(() => {
+    renumber();
+    if (!cards().length && done) { done.hidden = false; }
+    sync();
+  }).observe(stack, { childList: true });
+})();
+</script>
+<%- include('_bottom') %>

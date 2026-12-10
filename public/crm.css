@@ -1602,3 +1602,29 @@ body.crm-app .chip-item {
   body.crm-app .tile { box-shadow: none !important; background: #fff !important; }
   .mobile-dock { display: none !important; }
 }
+
+/* ── Your turn: one card at a time ─────────────────────────────────────── */
+.turn-week { display: flex; align-items: center; gap: 20px; flex-wrap: wrap; }
+.turn-days { display: flex; gap: 6px; }
+.turn-day { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; font-weight: 600; border: 1px solid var(--control); color: var(--muted); }
+.turn-day.cleared { background: var(--accent); border-color: var(--accent); color: var(--accent-ink, #fff); }
+.turn-day.today { box-shadow: 0 0 0 2px var(--ground), 0 0 0 4px var(--accent); }
+.turn-day.future { opacity: .45; }
+.turn-score .meta, .turn-waiting, .turn-caused { font-size: 13px; color: var(--muted); }
+.turn-stack .turn-card:not(:first-child) { display: none; }
+.turn-card { padding: 24px; }
+.turn-card-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; color: var(--muted); }
+.turn-kind { font-weight: 600; text-transform: uppercase; letter-spacing: .04em; font-size: 12px; }
+.turn-pos { margin-left: auto; }
+.turn-title { margin: 12px 0 8px; font-family: var(--serif); font-weight: 400; font-size: 26px; line-height: 32px; overflow-wrap: anywhere; }
+.turn-quote { margin: 0 0 10px; padding-left: 12px; border-left: 3px solid var(--control); color: var(--text); font-size: 14px; }
+.turn-detail { margin: 0 0 8px; font-size: 14px; color: var(--muted); }
+.turn-detail a { color: inherit; text-decoration: underline; }
+.turn-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.turn-acts form { margin: 0; }
+.turn-waiting { margin: 14px 0 0; }
+.turn-done h2 { margin: 0 0 6px; font-family: var(--serif); font-weight: 400; font-size: 28px; }
+.turn-done p { margin: 0; }
+.turn-caused { margin: 10px 2px 0; }
+.turn-settings { padding: 18px; margin-top: 10px; }
+.turn-settings label { display: inline-flex; gap: 8px; align-items: center; }

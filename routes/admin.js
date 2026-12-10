@@ -121,7 +121,8 @@ router.get('/admin/login', (req, res) => {
 });
 
 // Douglas signs in to more than the site editor, so he lands on the page that links to all of it.
-const afterSignIn = req => (req.portfolioUser === 'douglas' ? '/home' : '/admin');
+// /go (the work-inbox reminder's link) asks to come back to Your turn after signing in.
+const afterSignIn = req => (req.portfolioUser === 'douglas' ? (req.session?.afterSignIn === '/crm/turn' ? '/crm/turn' : '/home') : '/admin');
 
 router.get('/admin/auth/google', (req, res, next) =>
   startGoogleAuth({ purpose: 'portfolio-admin', user: req.portfolioUser, callbackPath: '/admin/auth/google/callback', returnTo: afterSignIn(req) })(req, res, next)

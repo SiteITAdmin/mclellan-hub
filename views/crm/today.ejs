@@ -27,6 +27,7 @@
 <% } %>
 
 <% const strip = [];
+   if (locals.turnCount) strip.push({ href: '/crm/turn', label: `Your turn: ${locals.turnCount} to clear`, tone: 'warn' });
    if (krispWaiting) strip.push({ href: `/crm/${space}/meetings`, label: `${krispWaiting} ${krispWaiting === 1 ? 'recording' : 'recordings'} to release`, tone: 'warn' });
    if (d.needMeeting.length) strip.push({ href: `/crm/${space}/tasks/review#t-${d.needMeeting[0].id}`, label: `${d.needMeeting.length} ${d.needMeeting.length === 1 ? 'task needs' : 'tasks need'} a meeting`, tone: 'warn' });
    if (d.reviewCounts.late || d.reviewCounts.undated) strip.push({ href: `/crm/${space}/tasks/review`, label: `Dates: ${[d.reviewCounts.late ? `${d.reviewCounts.late} late` : '', d.reviewCounts.undated ? `${d.reviewCounts.undated} undated` : ''].filter(Boolean).join(', ')}`, tone: d.reviewCounts.late ? 'bad' : 'neutral' });

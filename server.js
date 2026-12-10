@@ -101,6 +101,12 @@ function portfolioHost(req, res, next, user) {
     if (req.path === '/money' || req.path.startsWith('/money/')) return moneyRouter(req, res, next);
     if (req.path === '/house' || req.path.startsWith('/house/')) return houseRouter(req, res, next);
     if (req.path === '/home') return homeRouter(req, res, next);
+    // The work-inbox reminder links here so no CRM path appears in that mailbox.
+    if (req.path === '/go') {
+      if (req.session?.adminUser === 'douglas') return res.redirect('/crm/turn');
+      req.session.afterSignIn = '/crm/turn';
+      return res.redirect('/admin/login');
+    }
     if (req.path === '/models') return modelsRouter(req, res, next);
     if (req.path === '/crm' || req.path.startsWith('/crm/')) return crmRouter(req, res, next);
     if (req.path.startsWith('/api/crm/boox/')) return booxAppRouter(req, res, next);

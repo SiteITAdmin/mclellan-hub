@@ -35,6 +35,7 @@
     ${nav(`/crm/${base}/reports`, 'note', 'Reports', 'reports')}
     ${nav(`/crm/${base}/captured`, 'captured', 'Captured', 'captured')}
     <div class="nav-group">Both spaces</div>
+    ${nav('/crm/turn', 'tasks', 'Your turn', 'turn', locals.turnCount ? `<span class="count">${locals.turnCount}<span class="sr-only"> to clear</span></span>` : '')}
     ${nav('/crm/inbox', 'inbox', 'Inbox', 'inbox', locals.inboxCount ? `<span class="count">${locals.inboxCount}<span class="sr-only"> waiting</span></span>` : '')}
     ${nav('/crm/settings', 'settings', 'Connections & setup', 'settings')}
   </nav>`; %>

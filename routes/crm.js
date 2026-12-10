@@ -70,6 +70,7 @@ router.use('/crm', requireAuth, (req, res, next) => {
   res.locals.krispWaiting = crm().prepare("SELECT count(*) n FROM krisp_intake WHERE status = 'pending'").get().n;
   res.locals.whatsappWaiting = require('../lib/crm/whatsapp').waitingCount();
   res.locals.inboxCount = require('../lib/crm/inbox').badgeCount();
+  res.locals.turnCount = require('../lib/crm/turn').cachedCount();
   res.locals.switchWork = switchHref(req, 'work');
   res.locals.switchPersonal = switchHref(req, 'personal');
   res.locals.ago = views.ago;
@@ -193,6 +194,29 @@ router.post('/crm/imports/linkedin', requireSameOrigin, writeLimiter, (req, res)
 }));
 
 router.get('/crm', (req, res) => res.redirect('/crm/work'));
+
+// ── Your turn ──────────────────────────────────────────────────────────────
+router.get('/crm/turn', (req, res) => {
+  delete req.session.afterSignIn;
+  const turn = require('../lib/crm/turn').view();
+  res.locals.turnCount = turn.items.length;
+  res.render('crm/turn', { page: 'turn', space: null, title: 'Your turn', turn });
+});
+
+router.get('/crm/turn/state', (req, res) => {
+  const turnLib = require('../lib/crm/turn');
+  const r = turnLib.refresh(undefined, { opened: true });
+  const score = turnLib.score();
+  res.json({ ok: true, count: r.items.length, minutes: r.minutes, keys: r.items.map(i => i.key), score, bar: turnLib.bar(score) });
+});
+
+router.post('/crm/turn/target', requireSameOrigin, writeLimiter, (req, res) => {
+  try {
+    const n = require('../lib/crm/turn').setTarget(req.body.target);
+    flash(req, `Your weekly target is now ${n} ${n === 1 ? 'day' : 'days'}.`);
+  } catch (err) { flash(req, err.message, 'bad'); }
+  res.redirect('/crm/turn');
+});
 
 // ── Who is this? ───────────────────────────────────────────────────────────
 router.get('/crm/review', (req, res) => {
@@ -319,8 +343,13 @@ router.post('/crm/whatsapp/chats/:id', requireSameOrigin, writeLimiter, (req, re
     }
     const c = whatsapp.decide(req.params.id, { action, space: req.body.space, projectId });
     const name = c.is_self ? 'Your own chat' : (c.name || c.peer_phone || 'The chat');
-    flash(req, { approve: `${name} is approved for ${c.space === 'work' ? 'Work' : 'Personal'}. New messages are stored from now on.`, ignore: `${name} is ignored.`, waiting: `${name} is back in the waiting list.` }[req.body.action] || 'Done');
-  } catch (err) { flash(req, err.message, 'bad'); }
+    const msg = { approve: `${name} is approved for ${c.space === 'work' ? 'Work' : 'Personal'}. New messages are stored from now on.`, ignore: `${name} is ignored.`, waiting: `${name} is back in the waiting list.` }[req.body.action] || 'Done';
+    if (wantsJson(req)) return res.json({ ok: true, message: msg });
+    flash(req, msg);
+  } catch (err) {
+    if (wantsJson(req)) return res.status(400).json({ ok: false, message: err.message });
+    flash(req, err.message, 'bad');
+  }
   res.redirect('/crm/whatsapp');
 });
 
