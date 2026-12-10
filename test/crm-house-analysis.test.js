@@ -852,3 +852,94 @@ test('Daft Sold never falls back to whole-county Dublin, cleans polluted rows, a
     server.close();
   }
 });
+
+test('photo analysis prompts for garden oil tanks and flags unlisted oil-fired heating in UI', async () => {
+  assert.match(listing.PHOTO_PROMPT, /oil tank/i);
+  assert.match(listing.PHOTO_PROMPT, /oil_tank_visible/);
+
+  // Wet radiators + visible garden oil tank promotes verdict to oil_tank_visible.
+  const promoted = listing.normalisePhotoResult({
+    heating_verdict: 'wet_radiators_visible',
+    heating_confidence: 'high',
+    oil_tank_visible: true,
+    heating_summary: 'Green bunded heating oil tank visible beside the rear garden wall.',
+  });
+  assert.equal(promoted.heating_verdict, 'oil_tank_visible');
+  assert.equal(promoted.oil_tank_visible, true);
+
+  const prop = house.saveProperty({
+    title: '14 Meadowbrook, Lucan, Co. Dublin',
+    address: '14 Meadowbrook, Lucan, Co. Dublin',
+    url: 'https://www.daft.ie/for-sale/14-meadowbrook-lucan/7001001',
+    asking_price: '365000',
+    beds: '3',
+  });
+  const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46]);
+  await listing.inspect(prop, {
+    analyzePhotos: true,
+    fetchListing: async () => ({
+      id: '7001001',
+      url: prop.url,
+      title: prop.title,
+      asking_price: 365000,
+      property_type: 'Semi-Detached',
+      beds: 3,
+      baths: 2,
+      area: 102,
+      ber: 'D1',
+      description: 'Bright three-bed semi-detached home with private sunny back garden.',
+      features: ['Double glazed windows'],
+      facilities: [],
+      images: [{ url: 'https://media.daft.ie/garden.jpg', thumb: 'https://media.daft.ie/garden-sm.jpg' }],
+    }),
+    fetchImage: async () => JPEG,
+    jobs: subJobs,
+    t: T,
+  });
+
+  const claimed = subJobs.claim({ workerId: 'dev-server-fast', maxPriority: 30 }).jobs[0];
+  assert.match(claimed.payload.userPrompt, /oil tank/i);
+  await subJobs.complete({
+    jobId: claimed.id,
+    claimToken: claimed.claim_token,
+    output: JSON.stringify({
+      heating_verdict: 'oil_tank_visible',
+      heating_confidence: 'high',
+      oil_tank_visible: true,
+      heating_summary: 'Green bunded plastic oil tank on blocks visible in the rear garden photo.',
+      heating_evidence: [
+        { photo: 1, room: 'Rear garden', observation: 'Large green plastic kerosene oil tank beside concrete boundary wall' },
+      ],
+      bathroom_verdict: 'unclear',
+      bathroom_confidence: 'low',
+      condition: 'dated',
+      condition_summary: 'Original kitchen and exterior.',
+    }),
+    meta: { runner: 'claude', model: 'sonnet' },
+  });
+
+  const collected = listing.get(prop, { jobs: subJobs, t: T + 15 });
+  assert.equal(collected.photo_result.heating_verdict, 'oil_tank_visible');
+  assert.equal(collected.photo_result.oil_tank_visible, true);
+
+  const app = express();
+  app.set('view engine', 'ejs');
+  app.set('views', path.join(__dirname, '..', 'views'));
+  app.use((req, res, next) => { req.portfolioUser = 'douglas'; req.session = { adminUser: 'douglas' }; next(); });
+  app.use(require('../routes/house'));
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise(r => server.once('listening', r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const detailHtml = await (await fetch(`${base}/house/properties/${prop.id}`)).text();
+    assert.match(detailHtml, /Oil tank \/ oil heating visible/);
+    assert.match(detailHtml, /Oil tank spotted in photos — the advert did not mention oil-fired central heating/);
+    assert.match(detailHtml, /Large green plastic kerosene oil tank/);
+
+    const listHtml = await (await fetch(`${base}/house/properties`)).text();
+    assert.match(listHtml, /Oil tank seen/);
+  } finally {
+    server.closeAllConnections?.();
+    server.close();
+  }
+});

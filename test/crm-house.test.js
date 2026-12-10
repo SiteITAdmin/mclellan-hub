@@ -87,7 +87,7 @@ test('the purchase record keeps mortgage and solicitor milestones alongside prop
   assert.equal(offers.find(event => event.title === 'Second offer').amount, 412000);
 });
 
-test('one alert can suggest multiple houses, with source verification and an explicit review decision', async () => {
+test('one Daft alert auto-saves multiple verified houses for assessment while rejecting fabricated findings', async () => {
   const rowan = listing('6 Rowan Grove, Bray', ROWAN, 410000, '6 Rowan Grove, Bray — 3 beds — €410,000');
   const elm = listing('8 Elm Place, Delgany', ELM, 465000, '8 Elm Place, Delgany — 3 beds — €465,000');
   const body = `${rowan.quote}\n${ROWAN}\n\n${elm.quote}\n${ELM}`;
@@ -117,21 +117,19 @@ test('one alert can suggest multiple houses, with source verification and an exp
   assert.equal(completed.ok, true);
   await house.readTick({ t: T + 120 });
 
-  const review = house.dashboard();
-  assert.equal(review.properties.length, 0);
-  assert.equal(review.events.length, 0);
-  assert.equal(review.suggestions.length, 2);
-  const pendingRowan = review.suggestions.find(item => item.listing.url === ROWAN);
-  const pendingElm = review.suggestions.find(item => item.listing.url === ELM);
-  assert.equal(pendingRowan.gmail_id, 'alert1');
-  assert.equal(pendingRowan.quote, rowan.quote);
-  house.accept(pendingRowan.id);
-  house.dismiss(pendingElm.id);
-
   const confirmed = house.dashboard();
   assert.equal(confirmed.suggestions.length, 0);
-  assert.deepEqual(confirmed.properties.map(p => [p.url, p.asking_price]), [[ROWAN, 410000]]);
-  assert.equal(confirmed.events.find(event => event.gmail_id === 'alert1').property_id, confirmed.properties[0].id);
+  assert.equal(confirmed.properties.length, 2);
+  assert.equal(confirmed.events.length, 2);
+  const savedRowan = confirmed.properties.find(p => p.url === ROWAN);
+  const savedElm = confirmed.properties.find(p => p.url === ELM);
+  assert.equal(savedRowan.asking_price, 410000);
+  assert.equal(savedElm.asking_price, 465000);
+  assert.equal(savedRowan.tracking.assess_status, 'pending');
+  assert.equal(savedRowan.tracking.listing_state, 'active');
+  const rowanEvent = confirmed.events.find(event => event.property_id === savedRowan.id);
+  assert.equal(rowanEvent.gmail_id, 'alert1');
+  assert.equal(rowanEvent.quote, rowan.quote);
   assert.equal(db.crm().prepare('SELECT body FROM house_mail WHERE gmail_id = ?').get('alert1').body, null);
   assert.equal(queue.getJob(job.id).result, null);
 });
@@ -194,7 +192,7 @@ test('outbound solicitor outreach is found as a request and a later reply sees t
   assert.deepEqual(house.dashboard().suggestions.map(item => [item.gmail_id, item.status]), [[reply.id, 'appointed'], [intro.id, 'requested']]);
 });
 
-test('an alert seen again leaves one property while a changed asking price remains reviewable', async () => {
+test('an alert seen again leaves one property while a changed asking price updates automatically and logs history', async () => {
   house.saveProperty({ title: '6 Rowan Grove, Bray', url: ROWAN, asking_price: '410000', status: 'shortlisted' });
   const jobs = fakeJobs();
   const expected = listing('6 Rowan Grove, Bray', ROWAN, 395000, '6 Rowan Grove, Bray — 3 beds — now €395,000');
@@ -202,21 +200,20 @@ test('an alert seen again leaves one property while a changed asking price remai
   await house.readTick({ jobs, t: T + 60 });
   jobs.finish([expected]);
   await house.readTick({ jobs, t: T + 120 });
-  const before = house.dashboard();
-  assert.equal(before.suggestions.length, 1);
-  assert.equal(before.properties[0].asking_price, 410000);
-  assert.equal(before.suggestions[0].property_id, before.properties[0].id);
-  house.accept(before.suggestions[0].id);
-  const accepted = house.dashboard();
-  assert.equal(accepted.properties.length, 1);
-  assert.equal(accepted.properties[0].asking_price, 395000);
-  assert.equal(accepted.properties[0].status, 'shortlisted');
+  const updated = house.dashboard();
+  assert.equal(updated.suggestions.length, 0);
+  assert.equal(updated.properties.length, 1);
+  assert.equal(updated.properties[0].asking_price, 395000);
+  assert.equal(updated.properties[0].status, 'shortlisted');
+  assert.equal(updated.properties[0].tracking.latest_price_change.old_value, '410000');
+  assert.equal(updated.properties[0].tracking.latest_price_change.new_value, '395000');
 
   capture('repeat-alert', { body: expected.quote, links: [ROWAN], at: T + 180 });
   await house.readTick({ jobs, t: T + 240 });
   jobs.finish([expected]);
   await house.readTick({ jobs, t: T + 300 });
   assert.equal(house.dashboard().suggestions.length, 0);
+  assert.equal(house.dashboard().events.length, 1);
 });
 
 test('listing figures belong to their own quoted property and Daft can supply addresses without direct links', async () => {
@@ -229,11 +226,10 @@ test('listing figures belong to their own quoted property and Daft can supply ad
   await house.readTick({ jobs, t: T + 60 });
   jobs.finish([listing('6 Rowan Grove, Bray', '', 465000, quote)]);
   await house.readTick({ jobs, t: T + 120 });
-  const [suggestion] = house.dashboard().suggestions;
-  assert.equal(suggestion.listing.asking_price, null);
-  assert.equal(suggestion.listing.beds, 3);
-  house.accept(suggestion.id);
-  assert.equal(house.dashboard().properties[0].address, '6 Rowan Grove, Bray');
+  const [saved] = house.dashboard().properties;
+  assert.equal(saved.address, '6 Rowan Grove, Bray');
+  assert.equal(saved.asking_price, null);
+  assert.equal(saved.beds, 3);
 });
 
 test('confirming a rescheduled viewing keeps the previous date in property history', async () => {
@@ -385,9 +381,6 @@ test('Daft alerts extract and save bathroom counts, backfill legacy properties, 
   }]);
   await house.readTick({ jobs, t: T + 120 });
 
-  const [suggestion] = house.dashboard().suggestions;
-  assert.equal(suggestion.listing.baths, 2);
-  house.accept(suggestion.id);
   const saved = house.dashboard().properties.find(p => p.url === ROWAN);
   assert.equal(saved.baths, 2);
 
@@ -463,5 +456,9 @@ test('new development schemes are never stored, while a single unit in a scheme 
     listing('6 Rowan Grove, Bray', '', 410000, houseQuote),
   ]);
   await house.readTick({ jobs, t: T + 120 });
-  assert.deepEqual(house.dashboard().suggestions.map(s => s.listing?.title), ['6 Rowan Grove, Bray'], 'the scheme is not suggested');
+  assert.deepEqual(
+    house.dashboard().properties.map(p => p.title).sort(),
+    ['6 Rowan Grove, Bray', 'The Coot, Canal Gardens, Luttrellstown'],
+    'the scheme is never stored while the single unit and regular house are',
+  );
 });

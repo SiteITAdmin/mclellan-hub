@@ -1,0 +1,172 @@
+<%
+  const tr = typeof tracking !== 'undefined' ? tracking : null;
+  const a = typeof listingAnalysis !== 'undefined' ? listingAnalysis : null;
+  const v = typeof valuation !== 'undefined' ? valuation : null;
+  const propertyPath = propertyUrl(p.id);
+  const hasDaftListing = /^https:\/\/(?:www\.)?daft\.ie\/for-sale\//i.test(p.url || '');
+  const stateMeta = {
+    active: { text: 'Live on Daft', tone: 'approved' },
+    sale_agreed: { text: 'Sale agreed on Daft', tone: 'submitted' },
+    removed: { text: 'Removed from Daft', tone: 'declined' },
+    sold: { text: 'Sold price recorded', tone: 'approved' },
+    no_url: { text: 'No Daft link', tone: 'pending' },
+  };
+  const stInfo = stateMeta[tr?.listing_state] || stateMeta.active;
+  const listingDone = !hasDaftListing || ['removed', 'sold'].includes(tr?.listing_state) || Boolean(a?.fetched_at && !['waiting', 'idle'].includes(a?.photo_status));
+  const listingWaiting = hasDaftListing && a?.photo_status === 'waiting';
+  const commuteDone = Boolean(p.commute);
+  const bbOk = p.broadband?.status === 'ok';
+  const bbNeedsChoice = p.broadband?.status === 'needs_eircode';
+  const valDone = v?.status === 'ready' || v?.status === 'thin';
+  const valNeedsLoc = v?.status === 'needs_location';
+  const percentFmt = new Intl.NumberFormat('en-IE', { style: 'percent', maximumFractionDigits: 1 });
+  const soldAsking = tr?.sold_asking_at_removal ?? p.asking_price;
+  const soldDiff = (tr?.sold_price && soldAsking > 0) ? tr.sold_price - soldAsking : null;
+  const soldGap = (tr?.sold_price && soldAsking > 0) ? (tr.sold_price - soldAsking) / soldAsking : null;
+%>
+<% if (tr) { %>
+<section class="house-section" id="tracking" aria-labelledby="house-tracking-heading"<% if (tr.check_job_id) { %> data-poll-interval="5000"<% } %>>
+  <header class="house-section-head">
+    <div>
+      <h2 id="house-tracking-heading">Automated assessment &amp; tracking</h2>
+      <p class="house-meta">Every property is assessed automatically (Daft listing &amp; photos, Beacon commute, Eircode &amp; broadband, sold price estimate), checked on Daft once a day for changes or removal, and searched weekly as a sold property once removed.</p>
+    </div>
+    <div class="house-actions">
+      <span class="house-status" data-status="<%= tr.tracking_paused ? 'pending' : stInfo.tone %>"><%= tr.tracking_paused ? 'Tracking paused' : stInfo.text %></span>
+    </div>
+  </header>
+
+  <% if (typeof trackingError !== 'undefined' && trackingError) { %>
+    <p class="house-valuation-error" role="alert"><%= trackingError %></p>
+  <% } %>
+
+  <% if (tr.check_job_id) { %>
+    <noscript><meta http-equiv="refresh" content="6"></noscript>
+    <div class="house-gap-box" role="status">
+      <span class="house-context">Checking Daft.ie now</span>
+      <p>Your home worker is checking the live Daft listing for price/detail changes or removal. This section updates automatically.</p>
+    </div>
+  <% } %>
+
+  <% if (tr.sold_status === 'found' && tr.sold_price) { %>
+    <div class="house-valuation-summary house-valuation-trio" style="margin-bottom:14px">
+      <div>
+        <span class="house-context">Confirmed sold price</span>
+        <p class="house-valuation-range"><%= cost(tr.sold_price) %></p>
+        <p class="house-meta"><%= tr.sold_date ? `Sold ${entryDate(tr.sold_date)}` : 'Sale date recorded' %> · <%= tr.sold_source === 'both' ? 'Daft Sold & Property Price Register' : tr.sold_source === 'daft_sold' ? 'Daft Sold' : 'Property Price Register' %></p>
+      </div>
+      <% if (soldAsking > 0) { %>
+        <div class="house-valuation-mid">
+          <span class="house-context">vs Last asking (<%= cost(soldAsking) %>)</span>
+          <strong><%= soldDiff === 0 ? 'At asking' : `${soldDiff > 0 ? '+' : '−'}${cost(Math.abs(soldDiff))}` %></strong>
+          <p class="house-meta"><%= soldGap == null ? '' : soldGap === 0 ? '0% difference' : `${percentFmt.format(Math.abs(soldGap))} ${soldGap > 0 ? 'over' : 'under'} asking` %></p>
+        </div>
+      <% } %>
+      <div class="house-valuation-mid">
+        <span class="house-context">Match evidence</span>
+        <p class="house-meta" style="margin-top:4px"><%= tr.sold_match_note || 'Matched in official sold records.' %></p>
+        <% if (linkUrl(tr.sold_url)) { %>
+          <a class="house-source" href="<%= linkUrl(tr.sold_url) %>" target="_blank" rel="noopener noreferrer"><%= tr.sold_source === 'ppr' ? 'Property Price Register CSV ↗' : 'View on Daft Sold ↗' %></a>
+        <% } %>
+      </div>
+    </div>
+  <% } else if (tr.listing_state === 'removed') { %>
+    <div class="house-gap-box" style="margin-bottom:14px">
+      <div class="house-signal-head">
+        <span class="house-context">Listing removed · Weekly sold watch (<%= tr.sold_status === 'expired' ? 'watch ended after 18 months' : 'active' %>)</span>
+        <span class="house-status" data-status="<%= tr.sold_status === 'watching' ? 'submitted' : 'pending' %>"><%= tr.sold_check_count %> weekly <%= tr.sold_check_count === 1 ? 'search' : 'searches' %> run</span>
+      </div>
+      <p>
+        Removed from Daft.ie<%= tr.removed_at ? ` on ${fmt(tr.removed_at, 'date')}` : '' %><%= tr.sold_asking_at_removal ? ` (last asking ${cost(tr.sold_asking_at_removal)})` : '' %>.
+        <% if (tr.removed_reason) { %> <%= tr.removed_reason %><% } %>
+      </p>
+      <p class="house-meta">
+        <%= [
+          tr.sold_last_checked_at ? `Last sold search: ${fmt(tr.sold_last_checked_at)}` : 'First weekly sold search scheduled',
+          tr.sold_next_check_at && tr.sold_status === 'watching' ? `Next weekly search: ${fmt(tr.sold_next_check_at)}` : '',
+        ].filter(Boolean).join(' · ') %>
+      </p>
+    </div>
+  <% } %>
+
+  <dl class="house-property-facts">
+    <div>
+      <dt>Listing &amp; photos</dt>
+      <dd><a class="house-inline" href="#listing-analysis"><%= !hasDaftListing ? 'N/A' : listingWaiting ? 'Checking…' : listingDone ? 'Assessed' : (a?.photo_status === 'failed' ? 'Failed' : 'Queued') %></a></dd>
+    </div>
+    <div>
+      <dt>Beacon commute</dt>
+      <dd><a class="house-inline" href="#commute"><%= commuteDone ? `7am ${formatCommuteRange(p.commute.am_min, p.commute.am_max)}` : 'Queued' %></a></dd>
+    </div>
+    <div>
+      <dt>Broadband</dt>
+      <dd><a class="house-inline" href="#broadband"><%= bbOk ? (p.broadband.full_fibre ? `Full Fibre ${formatBroadbandSpeed(p.broadband.max_speed_mbps)}` : p.broadband.tier_label) : bbNeedsChoice ? 'Pick Eircode' : 'Queued' %></a></dd>
+    </div>
+    <div>
+      <dt>Sale price estimate</dt>
+      <dd><a class="house-inline" href="#sold-price-estimate"><%= v?.status === 'ready' ? cost(v.mid) : valDone ? 'Checked (<3 comps)' : valNeedsLoc ? 'Needs area' : 'Queued' %></a></dd>
+    </div>
+    <% if (hasDaftListing) { %>
+      <div>
+        <dt>Last daily Daft check</dt>
+        <dd><%= tr.last_checked_at ? fmt(tr.last_checked_at) : 'Pending' %></dd>
+      </div>
+      <div>
+        <dt><%= tr.listing_state === 'removed' ? 'Next weekly sold check' : 'Next daily Daft check' %></dt>
+        <dd><%= tr.tracking_paused ? 'Paused' : tr.listing_state === 'sold' ? 'Complete (sold)' : tr.listing_state === 'removed' ? (tr.sold_next_check_at ? fmt(tr.sold_next_check_at) : '—') : (tr.next_check_at ? fmt(tr.next_check_at) : 'Queued') %></dd>
+      </div>
+    <% } %>
+  </dl>
+
+  <% if (tr.assess_error || tr.check_error || tr.sold_check_error) { %>
+    <div class="house-mail-error" role="status" style="margin-bottom:12px">
+      <div>
+        <% if (tr.assess_error) { %><p><strong>Assessment:</strong> <%= tr.assess_error %></p><% } %>
+        <% if (tr.check_error) { %><p><strong>Daily Daft check:</strong> <%= tr.check_error %></p><% } %>
+        <% if (tr.sold_check_error) { %><p><strong>Weekly sold search:</strong> <%= tr.sold_check_error %></p><% } %>
+      </div>
+    </div>
+  <% } %>
+
+  <div class="house-actions">
+    <% if (hasDaftListing && tr.listing_state !== 'sold') { %>
+      <form method="post" action="<%= propertyPath %>/track-check#tracking">
+        <button class="btn small" type="submit"><%= tr.listing_state === 'removed' ? 'Re-check Daft link' : 'Check Daft now' %></button>
+      </form>
+    <% } %>
+    <% if (tr.listing_state === 'removed' || tr.listing_state === 'sale_agreed') { %>
+      <form method="post" action="<%= propertyPath %>/sold-search#tracking">
+        <button class="btn small primary" type="submit">Search sold records now</button>
+      </form>
+    <% } %>
+    <% if (tr.assess_status !== 'complete') { %>
+      <form method="post" action="<%= propertyPath %>/assess-retry#tracking">
+        <button class="btn small" type="submit">Run / retry missing assessments</button>
+      </form>
+    <% } %>
+    <% if (hasDaftListing && tr.listing_state !== 'sold') { %>
+      <form method="post" action="<%= propertyPath %>/track-pause#tracking">
+        <input type="hidden" name="paused" value="<%= tr.tracking_paused ? '0' : '1' %>">
+        <button class="btn text small" type="submit"><%= tr.tracking_paused ? 'Resume tracking' : 'Pause tracking' %></button>
+      </form>
+    <% } %>
+  </div>
+
+  <% if (tr.changes && tr.changes.length) { %>
+    <h3>Tracked changes (<%= tr.changes.length %>)</h3>
+    <ul class="house-events">
+      <% for (const ch of tr.changes) { %>
+        <li class="house-event">
+          <div>
+            <span class="house-event-title"><%= ch.summary %></span>
+            <p class="house-meta"><%= fmt(ch.detected_at) %> · <%= ch.source === 'daft_mail' ? 'Daft alert email' : ch.source === 'daft_sold' ? 'Daft Sold' : ch.source === 'ppr' ? 'Property Price Register' : 'Daily Daft check' %></p>
+          </div>
+          <div class="house-event-side">
+            <span class="house-status" data-status="<%= ch.kind === 'sold_found' ? 'approved' : ch.kind === 'removed' ? 'declined' : ch.kind === 'price_change' ? 'submitted' : 'pending' %>"><%= label(ch.kind) %></span>
+          </div>
+        </li>
+      <% } %>
+    </ul>
+  <% } %>
+</section>
+<% } %>

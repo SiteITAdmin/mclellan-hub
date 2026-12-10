@@ -54,23 +54,34 @@ without requiring Douglas to trigger it manually. When in doubt, do the work.
 
 ## Rebuilding
 
-House hunting lives at `/crm/personal/house` and is linked from the Hub and Personal
-navigation. It keeps saved properties, the purchase plan, viewing dates, offers and
-confirmed email updates. The `crm_house_tick` job searches the owner's Gmail for
-Daft sale alerts, purchase correspondence, saved addresses and follow-ups in
-relevant threads. The initial search covers 30 days and then runs about every
-15 minutes with bounded catch-up. Sent mail includes first enquiries to
-solicitors and replies in known house-hunting threads. The Mac reads one email at a time through
-`crm_house_mail`. Verified excerpts become suggestions with links to Gmail.
-Accepting a suggestion can save a property, update its asking price or supersede
-an older viewing or other entry. Source text is dropped after reading or after
-14 days while waiting or failed. Review, scan status and retry are on Mail review.
-The property detail page estimates a sale range from recent comparable transactions
-in the official Residential Property Price Register. The on-demand fetch sends only
-county and year. It prefers the same estate or street, excludes new builds and
-non-market transactions from the register sample, and requires three distinct sales.
-Each estimate keeps its evidence and source date. Daft Sold links and prices can be
-saved by hand to compare asking and final prices without scraping Daft.
+House hunting lives at `/house` (linked from Home and Personal navigation). It keeps
+saved properties, the purchase plan, viewing dates, offers and confirmed email updates.
+The `crm_house_tick` job searches the owner's Gmail for Daft sale alerts, purchase
+correspondence, saved addresses and follow-ups in relevant threads (30-day initial
+window, then every 15 minutes with bounded catch-up; sent mail includes solicitor
+outreach and thread replies). One email at a time is read through `crm_house_mail`.
+Verified Daft listing alerts (`kind = 'listing'` from Daft or with a verified Daft URL,
+excluding multi-unit new development schemes) are auto-saved into `house_properties`
+(and price changes logged) so they immediately enter assessment and tracking; viewings,
+offers, mortgage, solicitor and other correspondence wait on Mail review for confirmation.
+Source text is dropped after reading or after 14 days while waiting or failed.
+`lib/crm/house/tracker.js` (tables `house_listing_tracking` and `house_listing_changes`)
+runs inside `crm_house_tick` (at most one worker-backed step at a time, priority 28 on
+the Irish home `dev-server-fast` worker with `daft`/`eircode` capabilities):
+- **Auto-assessment**: every saved property is automatically assessed across Daft listing
+  keywords & photos (`listing.js`), Beacon Hospital commute (`commute.js`), Eircode &
+  broadband availability/plans (`broadband.js`), and sold price estimate (`valuation.js`
+  combining Daft Sold and the official Property Price Register). Ambiguous Eircodes or
+  missing localities surface visibly as "Needs attention" rather than retrying forever.
+- **Daily tracking**: every active or sale-agreed Daft listing is checked once every
+  24 hours via lightweight `daft_check` (no AI call) for asking-price changes, Sale Agreed
+  status, detail/agent/BER/photo/description updates, and listing removal (404/410,
+  redirect off `/for-sale/`, or expired state; transient 5xx/block errors retry without
+  falsely marking removed).
+- **Weekly sold search**: once a listing is noted as removed, daily checks stop and the
+  Hub searches Daft Sold and the official Property Price Register once every 7 days (up
+  to 18 months, matching by exact Eircode or strict house-number + street + locality
+  after listing discovery) until the confirmed sold price and sale date are recorded.
 
 Douglas is choosing new functions one at a time. **Do not add a feature he has
 not agreed to**, and do not restore Version Old code wholesale: lift only the

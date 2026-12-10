@@ -32,6 +32,47 @@
   </section>
 <% } %>
 
+<% if (typeof tracker !== 'undefined' && tracker && tracker.total > 0) { %>
+  <section class="house-section" aria-labelledby="house-tracker-heading">
+    <header class="house-section-head">
+      <div>
+        <h2 id="house-tracker-heading">Automated assessments &amp; Daft tracking</h2>
+        <p class="house-meta">Incoming Daft listings are saved and assessed automatically, checked daily for price/status changes or removal, and searched weekly for sold prices once removed.</p>
+      </div>
+      <a class="house-inline" href="<%= base %>/properties">View all properties</a>
+    </header>
+    <dl class="house-property-facts">
+      <div><dt>Assessed</dt><dd><%= tracker.assessComplete %><% if (tracker.assessPending) { %> <span class="house-meta">(<%= tracker.assessPending %> queued)</span><% } %></dd></div>
+      <div><dt>Tracked daily</dt><dd><a class="house-inline" href="<%= base %>/properties?listingStatus=active"><%= tracker.activeTracked %> live</a><% if (tracker.saleAgreed) { %> · <a class="house-inline" href="<%= base %>/properties?listingStatus=sale_agreed"><%= tracker.saleAgreed %> sale agreed</a><% } %></dd></div>
+      <div><dt>Removed (sold watch)</dt><dd><a class="house-inline" href="<%= base %>/properties?listingStatus=removed"><%= tracker.removedWatching %> watching weekly</a></dd></div>
+      <div><dt>Sold found</dt><dd><a class="house-inline" href="<%= base %>/properties?listingStatus=sold"><%= tracker.soldFound %></a></dd></div>
+      <% if (tracker.assessAttention || tracker.checkErrors) { %>
+        <div><dt>Needs attention</dt><dd><a class="house-inline" href="<%= base %>/properties?listingStatus=needs_attention"><%= Math.max(tracker.assessAttention, tracker.checkErrors) %></a></dd></div>
+      <% } %>
+    </dl>
+    <% if (tracker.error) { %>
+      <div class="house-mail-error" role="status" style="margin-bottom:12px"><p><%= tracker.error %></p></div>
+    <% } %>
+    <% if (tracker.recentChanges && tracker.recentChanges.length) { %>
+      <h3>Recent Daft changes &amp; sold results</h3>
+      <ul class="house-events">
+        <% for (const ch of tracker.recentChanges.slice(0, 10)) { %>
+          <li class="house-event">
+            <div>
+              <a class="house-event-title" href="<%= propertyUrl(ch.property_id) %>#tracking"><%= ch.property_title %></a>
+              <p class="house-detail" style="margin-top:3px"><%= ch.summary %></p>
+              <p class="house-meta"><%= fmt(ch.detected_at) %></p>
+            </div>
+            <div class="house-event-side">
+              <span class="house-status" data-status="<%= ch.kind === 'sold_found' ? 'approved' : ch.kind === 'removed' ? 'declined' : ch.kind === 'price_change' ? 'submitted' : 'pending' %>"><%= label(ch.kind) %></span>
+            </div>
+          </li>
+        <% } %>
+      </ul>
+    <% } %>
+  </section>
+<% } %>
+
 <section class="house-section" aria-labelledby="house-progress-heading">
   <header class="house-section-head">
     <h2 id="house-progress-heading">Purchase progress</h2>
