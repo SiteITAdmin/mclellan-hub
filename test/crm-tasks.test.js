@@ -39,6 +39,7 @@ function fakeGoogle() {
         const idx = list.findIndex(t => t.id === p.task);
         if (idx < 0) throw Object.assign(new Error('Not found'), { code: 404 });
         const item = list[idx];
+        const prevParent = item.parent;
         const dest = p.destinationTasklist || p.tasklist;
         if (dest !== p.tasklist) {
           list.splice(idx, 1);
@@ -54,6 +55,15 @@ function fakeGoogle() {
         }
         if (p.parent) item.parent = p.parent;
         else delete item.parent;
+        // Real Google Tasks bumps a parent's ETag when a subtask is attached or detached.
+        if (prevParent && prevParent !== item.parent) {
+          const oldP = list.find(t => t.id === prevParent);
+          if (oldP) Object.assign(oldP, version({}));
+        }
+        if (item.parent && item.parent !== prevParent) {
+          const newP = rows[dest].find(t => t.id === item.parent);
+          if (newP) Object.assign(newP, version({}));
+        }
         Object.assign(item, version({}));
         return { data: copy(item) };
       },
@@ -62,6 +72,10 @@ function fakeGoogle() {
         check(p, o);
         const item = find(p);
         Object.assign(item, version({ deleted: true }));
+        if (item.parent) {
+          const par = rows[p.tasklist].find(t => t.id === item.parent);
+          if (par) Object.assign(par, version({}));
+        }
         // Simulate Google deleting subtasks when their parent is deleted.
         for (const child of rows[p.tasklist]) {
           if (child.parent === item.id && !child.deleted) Object.assign(child, version({ deleted: true }));
