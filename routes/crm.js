@@ -5,7 +5,11 @@
 // screen that shows both.
 
 const express = require('express');
+const multer = require('multer');
 const { createRateLimiter, requireSameOrigin } = require('../lib/security');
+const { requireDouglasAuth, flash, wantsJson, isPoll, consumeFlash, safeRedirect, safeBack, fmt } = require('../lib/crm/route-helpers');
+const icon = require('../lib/crm/icons');
+const inbox = require('../lib/crm/inbox');
 const views = require('../lib/crm/views');
 const review = require('../lib/crm/review');
 const identity = require('../lib/crm/identity');
@@ -24,11 +28,11 @@ const { crm } = require('../lib/crm/db');
 const router = express.Router();
 const writeLimiter = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 300, keyPrefix: 'crm-write' });
 const SPACES = ['work', 'personal'];
-
-function requireAuth(req, res, next) {
-  if (req.portfolioUser === 'douglas' && req.session?.adminUser === 'douglas') return next();
-  res.redirect('/admin/login');
-}
+const back = safeBack('/crm');
+const memoryStorage = multer.memoryStorage();
+const identityUpload = multer({ storage: memoryStorage, limits: { fileSize: 2 * 1024 * 1024, files: 1 } }).single('file');
+const transcriptFile = multer({ storage: memoryStorage, limits: { fileSize: 20 * 1024 * 1024, files: 1 } });
+const upload = multer({ storage: memoryStorage, limits: { fileSize: 20 * 1024 * 1024, files: 5 } });
 
 function spaceParam(req, res, next) {
   if (!SPACES.includes(req.params.space)) return res.status(404).send('Not found');
@@ -48,10 +52,6 @@ function switchHref(req, targetSpace) {
   return `/crm/${targetSpace}`;
 }
 
-function wantsJson(req) {
-  return req.get('x-requested-with') === 'fetch' || String(req.get('accept') || '').includes('application/json');
-}
-
 function speakerSuggestions(space) {
   const rows = crm().prepare('SELECT name, space FROM people ORDER BY (space = ?) DESC, name COLLATE NOCASE').all(space);
   const seen = new Set();
@@ -63,45 +63,23 @@ function speakerSuggestions(space) {
   return out;
 }
 
-router.use('/crm', requireAuth, (req, res, next) => {
-  res.locals.flash = req.session.crmFlash || null;
-  delete req.session.crmFlash;
-  res.locals.reviewAll = review.openCount();
-  res.locals.krispWaiting = crm().prepare("SELECT count(*) n FROM krisp_intake WHERE status = 'pending'").get().n;
-  res.locals.whatsappWaiting = require('../lib/crm/whatsapp').waitingCount();
-  res.locals.inboxCount = require('../lib/crm/inbox').badgeCount();
-  res.locals.turnCount = require('../lib/crm/turn').cachedCount();
+const SKIP_NAV_COUNTS_RE = /^\/(?:krisp|turn\/state|(?:work|personal)\/(?:money|house)(?:\/|$))|\/download$/;
+router.use('/crm', requireDouglasAuth, (req, res, next) => {
+  const skipHtmlChrome = req.method !== 'GET' || wantsJson(req) || isPoll(req) || req.path === '/' || SKIP_NAV_COUNTS_RE.test(req.path);
+  consumeFlash(req, res, skipHtmlChrome);
+  const counts = skipHtmlChrome ? { krispWaiting: 0, inboxCount: 0, turnCount: 0 } : inbox.navCounts();
+  res.locals.krispWaiting = counts.krispWaiting;
+  res.locals.inboxCount = counts.inboxCount;
+  res.locals.turnCount = counts.turnCount;
   res.locals.switchWork = switchHref(req, 'work');
   res.locals.switchPersonal = switchHref(req, 'personal');
   res.locals.ago = views.ago;
   res.locals.fmt = fmt;
   res.locals.hueStyle = hueStyle;
-  res.locals.icon = require('../lib/crm/icons');
+  res.locals.icon = icon;
   res.locals.space = null;
   next();
 });
-
-function flash(req, text, level = 'ok') { req.session.crmFlash = { text, level }; }
-
-function back(req, res, fallback) {
-  const ref = req.get('referer');
-  res.redirect(ref && new URL(ref, 'https://x').pathname.startsWith('/crm') ? ref : fallback);
-}
-
-function fmt(ts, style = 'short') {
-  if (!ts) return '—';
-  const d = new Date(ts * 1000);
-  const tz = { timeZone: 'Europe/Dublin' };
-  const todayKey = new Date().toLocaleDateString('en-GB', tz);
-  const key = d.toLocaleDateString('en-GB', tz);
-  const time = d.toLocaleTimeString('en-GB', { ...tz, hour: '2-digit', minute: '2-digit' });
-  if (style === 'time') return time;
-  if (key === todayKey) return style === 'date' ? 'Today' : `Today ${time}`;
-  const yesterday = new Date(Date.now() - 86400000).toLocaleDateString('en-GB', tz);
-  if (key === yesterday) return style === 'date' ? 'Yesterday' : `Yesterday ${time}`;
-  if (style === 'date') return d.toLocaleDateString('en-IE', { ...tz, weekday: 'short', day: 'numeric', month: 'short' });
-  return `${d.toLocaleDateString('en-IE', { ...tz, weekday: 'short', day: 'numeric', month: 'short' })} ${time}`;
-}
 
 function hueStyle(p) { return `--h:${Number(p?.hue) || 0}`; }
 
@@ -125,12 +103,17 @@ router.post('/crm/notifications/subscribe', requireSameOrigin, writeLimiter, (re
   try { res.json({ id: require('../lib/crm/notifications').subscribe(req.body.subscription,req.body.spaces) }); }
   catch(e) { res.status(400).json({error:e.message}); }
 });
-router.post('/crm/notifications/unsubscribe', requireSameOrigin, writeLimiter, (req,res) => {
-  require('../lib/crm/notifications').remove(req.body.endpoint); res.json({ok:true});
+router.post('/crm/notifications/unsubscribe', requireSameOrigin, writeLimiter, (req, res) => {
+  try {
+    require('../lib/crm/notifications').remove(req.body?.endpoint);
+    res.json({ ok: true });
+  } catch (e) {
+    res.status(400).json({ error: e.message });
+  }
 });
 
 router.get('/crm/inbox', (req, res) => {
-  const summary = require('../lib/crm/inbox').summary();
+  const summary = inbox.summary();
   res.render('crm/inbox', { page: 'inbox', space: null, title: 'Inbox', summary });
 });
 
@@ -185,8 +168,7 @@ router.post('/crm/imports/:id/decide', requireSameOrigin, writeLimiter, (req, re
   flash(req, msg, level);
   res.redirect(`/crm/imports${req.body.q ? `?q=${encodeURIComponent(req.body.q)}` : ''}`);
 });
-const identityUpload = require('multer')({ storage: require('multer').memoryStorage(), limits: { fileSize: 2 * 1024 * 1024, files: 1 } }).single('file');
-router.post('/crm/imports/linkedin', requireSameOrigin, writeLimiter, (req, res) => identityUpload(req,res,err => {
+router.post('/crm/imports/linkedin', requireSameOrigin, writeLimiter, (req, res) => identityUpload(req, res, err => {
   try { if(err) throw new Error('Choose a Connections.csv file under 2 MB'); if(!req.file || !/\.csv$/i.test(req.file.originalname)) throw new Error('Choose the LinkedIn Connections.csv export');
     const n = require('../lib/crm/imports').linkedin(req.file.buffer); flash(req, `${n} connections read. Unmatched people wait for review.`);
   } catch(e) { flash(req,e.message,'bad'); }
@@ -225,24 +207,48 @@ router.get('/crm/review', (req, res) => {
   const selected = items.find(i => i.id === req.query.item) || items[0] || null;
   let detail = null;
   if (selected) {
+    const db = crm();
     detail = { item: selected, evidence: review.evidenceFor(selected), count: review.evidenceCount(selected) };
     if (selected.kind === 'person') {
       detail.lookalikes = identity.lookalikes(selected.payload.name, selected.payload.value);
       detail.suggestedOrg = orgs.orgForEmail(selected.space, selected.payload.value);
       detail.vendorDomain = selected.payload.kind === 'email' ? require('../lib/crm/vendors').companyDomain(selected.payload.value) : '';
-      detail.lookEmails = Object.fromEntries(detail.lookalikes.map(l => [l.id,
-        crm().prepare('SELECT value FROM identifiers WHERE person_id = ? AND kind = ?').all(l.id, selected.payload.kind || 'email').map(r => r.value)]));
+      const lookIds = detail.lookalikes.map(l => l.id);
+      const lookEmails = Object.fromEntries(lookIds.map(id => [id, []]));
+      if (lookIds.length) {
+        const ph = lookIds.map(() => '?').join(',');
+        for (const r of db.prepare(`SELECT person_id, value FROM identifiers WHERE person_id IN (${ph}) AND kind = ?`).all(...lookIds, selected.payload.kind || 'email')) {
+          lookEmails[r.person_id].push(r.value);
+        }
+      }
+      detail.lookEmails = lookEmails;
     }
     if (selected.kind === 'mention') {
-      const db = crm();
-      detail.candidates = selected.payload.candidateIds.map(id => db.prepare('SELECT * FROM people_v WHERE id = ?').get(id)).filter(Boolean)
-        .map(p => ({ ...p, emails: db.prepare("SELECT value FROM identifiers WHERE person_id = ? AND kind = 'email'").all(p.id).map(r => r.value) }));
-      detail.atom = views.source(db.prepare('SELECT source_id FROM atom_sources WHERE atom_id = ?').get(selected.payload.atomId)?.source_id || '')
-        ?.atoms.find(a => a.id === selected.payload.atomId) || null;
+      const candIds = selected.payload.candidateIds || [];
+      if (candIds.length) {
+        const ph = candIds.map(() => '?').join(',');
+        const byId = new Map(db.prepare(`SELECT * FROM people_v WHERE id IN (${ph})`).all(...candIds).map(p => [p.id, p]));
+        const emailsByPerson = new Map();
+        for (const r of db.prepare(`SELECT person_id, value FROM identifiers WHERE person_id IN (${ph}) AND kind = 'email'`).all(...candIds)) {
+          if (!emailsByPerson.has(r.person_id)) emailsByPerson.set(r.person_id, []);
+          emailsByPerson.get(r.person_id).push(r.value);
+        }
+        detail.candidates = candIds.map(id => byId.get(id)).filter(Boolean).map(p => ({ ...p, emails: emailsByPerson.get(p.id) || [] }));
+      } else {
+        detail.candidates = [];
+      }
+      const atomRow = db.prepare('SELECT * FROM atoms WHERE id = ?').get(selected.payload.atomId);
+      detail.atom = atomRow ? views.withDetail([atomRow])[0] : null;
     }
     if (selected.kind === 'project') {
-      const db = crm();
-      detail.atoms = selected.payload.atomIds.slice(0, 5).map(id => db.prepare('SELECT * FROM atoms WHERE id = ?').get(id)).filter(Boolean);
+      const atomIds = (selected.payload.atomIds || []).slice(0, 5);
+      if (atomIds.length) {
+        const ph = atomIds.map(() => '?').join(',');
+        const byId = new Map(db.prepare(`SELECT * FROM atoms WHERE id IN (${ph})`).all(...atomIds).map(a => [a.id, a]));
+        detail.atoms = atomIds.map(id => byId.get(id)).filter(Boolean);
+      } else {
+        detail.atoms = [];
+      }
     }
   }
   const peopleBySpace = Object.fromEntries(SPACES.map(s => [s, crm().prepare('SELECT id, name, org FROM people_v WHERE space = ? ORDER BY name COLLATE NOCASE').all(s)]));
@@ -260,8 +266,7 @@ router.post('/crm/review/ignore-automated', requireSameOrigin, writeLimiter, (re
     if (wantsJson(req)) return res.status(400).json({ ok: false, message: err.message });
     flash(req, err.message, 'bad');
   }
-  const backTo = String(req.body.back || '');
-  res.redirect(backTo.startsWith('/crm/') && !backTo.includes('\\') ? backTo : '/crm/review');
+  res.redirect(safeRedirect(req.body.back, '/crm/', '/crm/review'));
 });
 
 router.post('/crm/review/:id', requireSameOrigin, writeLimiter, (req, res) => {
@@ -294,8 +299,7 @@ router.post('/crm/review/:id', requireSameOrigin, writeLimiter, (req, res) => {
     flash(req, err.message, 'bad');
     return res.redirect(`/crm/review?item=${encodeURIComponent(req.params.id)}`);
   }
-  const backTo = String(req.body.back || '');
-  res.redirect(backTo.startsWith('/crm/') && !backTo.includes('\\') ? backTo : '/crm/review');
+  res.redirect(safeRedirect(req.body.back, '/crm/', '/crm/review'));
 });
 
 // ── Vendors ────────────────────────────────────────────────────────────────
@@ -443,8 +447,7 @@ router.post('/crm/:space/people/:id/:action', spaceParam, requireSameOrigin, wri
     if (wantsJson(req)) return res.status(400).json({ ok: false, message: err.message });
     flash(req, err.message, 'bad');
   }
-  const backTo = String(req.body.back || '');
-  res.redirect(backTo.startsWith('/crm/') && !backTo.includes('\\') ? backTo : to);
+  res.redirect(safeRedirect(req.body.back, '/crm/', to));
 });
 
 // ── Organisations ──────────────────────────────────────────────────────────
@@ -510,8 +513,8 @@ router.post('/crm/:space/organisations/:id/:action', spaceParam, requireSameOrig
     }
     else return res.status(404).send('Not found');
   } catch (err) { flash(req, err.message, 'bad'); }
-  const back = String(req.body.back || '');
-  res.redirect(back.startsWith(`/crm/${space}/organisations/${id}`) ? back : `/crm/${space}/organisations/${id}`);
+  const orgBase = `/crm/${space}/organisations/${id}`;
+  res.redirect(safeRedirect(req.body.back, orgBase, orgBase));
 });
 
 router.get('/crm/:space/captured', spaceParam, (req, res) => {
@@ -602,8 +605,7 @@ router.post('/crm/:space/promises/:atomId/:action', spaceParam, requireSameOrigi
     if (wantsJson(req)) return res.status(400).json({ ok: false, message: err.message });
     flash(req, err.message, 'bad');
   }
-  const next = String(req.body.back || '');
-  res.redirect((next.startsWith(`/crm/${space}`) || next === '/crm/inbox') && !next.includes('\\') ? next : `/crm/${space}`);
+  res.redirect(safeRedirect(req.body.back, [`/crm/${space}`, '/crm/inbox'], `/crm/${space}`));
 });
 
 function taskForm(req, res, t, error = null) {
@@ -631,7 +633,7 @@ router.get('/crm/:space/tasks', spaceParam, (req, res) => {
   const projectId = String(req.query.projectId || '').trim();
   const personId = String(req.query.personId || '').trim();
   const taskReview = require('../lib/crm/task-review');
-  const reviewCounts = taskReview.counts(taskReview.list(space));
+  const reviewCounts = taskReview.countsForSpace(space);
   res.render('crm/tasks', {
     page: 'tasks',
     list: tasks.list(space, { status, filter: status === 'needsAction' ? filter : '', q, projectId: projectId || undefined, personId: personId || undefined }),
@@ -645,9 +647,10 @@ router.get('/crm/:space/tasks', spaceParam, (req, res) => {
 });
 
 router.get('/crm/:space/tasks/review', spaceParam, (req, res) => {
-  const review = require('../lib/crm/task-review'), followups = require('../lib/crm/task-followups');
-  const list = review.list(req.params.space);
-  res.render('crm/tasks-review', { page: 'tasks', list, meetingChoices: require('../lib/crm/task-meetings').upcoming(req.params.space), counts: review.counts(list), dates: review.quickDates(),
+  const taskReview = require('../lib/crm/task-review');
+  const followups = require('../lib/crm/task-followups');
+  const list = taskReview.list(req.params.space);
+  res.render('crm/tasks-review', { page: 'tasks', list, meetingChoices: require('../lib/crm/task-meetings').upcoming(req.params.space), counts: taskReview.counts(list), dates: taskReview.quickDates(),
     follow: { list: followups.suggested(req.params.space), ...followups.state(req.params.space) }, title: 'Review dates' });
 });
 
@@ -664,9 +667,8 @@ router.post('/crm/:space/tasks/review', spaceParam, requireSameOrigin, writeLimi
     if (wantsJson(req)) return res.status(400).json({ ok: false, message: err.message });
     flash(req, err.message, 'bad');
   }
-  const backTo = String(req.body.back || '');
-  if (backTo.startsWith(`/crm/${space}`) && !backTo.includes('\\')) return res.redirect(backTo);
-  res.redirect(`/crm/${space}/tasks/review${/^[\w-]+$/.test(anchor) ? `#t-${anchor}` : ''}`);
+  const fallback = `/crm/${space}/tasks/review${/^[\w-]+$/.test(anchor) ? `#t-${anchor}` : ''}`;
+  res.redirect(safeRedirect(req.body.back, `/crm/${space}`, fallback));
 });
 
 router.post('/crm/:space/followups/:id/:action', spaceParam, requireSameOrigin, writeLimiter, (req, res) => {
@@ -695,8 +697,7 @@ router.post('/crm/:space/followups/:id/:action', spaceParam, requireSameOrigin, 
     if (wantsJson(req)) return res.status(400).json({ ok: false, message: err.message });
     flash(req, err.message, 'bad');
   }
-  const next = String(req.body.back || '');
-  res.redirect((next.startsWith(`/crm/${space}`) || next === '/crm/inbox') && !next.includes('\\') ? next : `/crm/${space}/tasks/review`);
+  res.redirect(safeRedirect(req.body.back, [`/crm/${space}`, '/crm/inbox'], `/crm/${space}/tasks/review`));
 });
 
 router.get('/crm/:space/tasks/new', spaceParam, (req, res) => {
@@ -757,8 +758,7 @@ router.post('/crm/:space/tasks/:id/:action', spaceParam, requireSameOrigin, writ
       } else if (req.body.do === 'release') { waits.release(t.id); flash(req, 'It no longer waits for a meeting. The due date is left as it is.'); }
       else return res.status(404).send('Not found');
       replanned();
-      const to = String(req.body.back || '');
-      return res.redirect(to.startsWith(`/crm/${t.space}/`) && !to.includes('\\') ? to : `/crm/${t.space}/tasks/${t.id}`);
+      return res.redirect(safeRedirect(req.body.back, `/crm/${t.space}/`, `/crm/${t.space}/tasks/${t.id}`));
     }
     else if (req.params.action === 'job') {
       if (req.body.job) { taskJobs.addByHand(t.id, String(req.body.job)); flash(req, 'Added to the job.'); }
@@ -789,8 +789,7 @@ router.post('/crm/:space/tasks/:id/:action', spaceParam, requireSameOrigin, writ
     }
     flash(req, err.message, 'bad');
   }
-  const next = String(req.body.back || '');
-  res.redirect((next.startsWith(`/crm/${t.space}`) || next === '/crm/inbox') && !next.includes('\\') ? next : `/crm/${t.space}/tasks/${t.id}`);
+  res.redirect(safeRedirect(req.body.back, [`/crm/${t.space}`, '/crm/inbox'], `/crm/${t.space}/tasks/${t.id}`));
 });
 
 // ── Jobs ───────────────────────────────────────────────────────────────────
@@ -853,7 +852,6 @@ router.get('/crm/:space/calendar', spaceParam, (req, res) => {
     transcriptTypes: require('../lib/crm/transcript-upload').ACCEPT.join(',') });
 });
 
-const transcriptFile = require('multer')({ storage: require('multer').memoryStorage(), limits: { fileSize: 20 * 1024 * 1024, files: 1 } });
 router.post('/crm/:space/calendar/transcript', spaceParam, requireSameOrigin, writeLimiter, (req, res, next) => transcriptFile.single('file')(req, res, err => {
   if (!err) return next();
   flash(req, err.code === 'LIMIT_FILE_SIZE' ? 'The transcript must be under 20 MB.' : 'Upload failed: choose one transcript file.', 'bad');
@@ -895,7 +893,7 @@ function reportForm(req, res, values = req.query, error = '') {
   const projects = crm().prepare('SELECT id,name FROM projects WHERE space=? ORDER BY name COLLATE NOCASE').all(req.params.space);
   const projectId = typeof values.projectId === 'string' ? values.projectId : '';
   if (projectId && !projects.some(p => p.id === projectId)) return res.status(404).send('Project not found');
-  const recent = reports.list(req.params.space, projectId).map(r => reports.collect(reports.get(r.id, req.params.space)));
+  const recent = reports.list(req.params.space, projectId).map(r => (r.status === 'waiting' ? reports.collect(reports.get(r.id, req.params.space)) : r));
   res.render('crm/reports', { page:'reports', title:'Reports', projects, recent, values, error, today:planner.local(Math.floor(Date.now()/1000)).date });
 }
 router.get('/crm/:space/reports', spaceParam, (req,res) => reportForm(req,res));
@@ -1016,8 +1014,7 @@ router.post('/crm/:space/projects/:id/:action(about|remove|putback|member-add|me
 
 // ── Facts ──────────────────────────────────────────────────────────────────
 function factBack(req, space, fallback) {
-  const b = String(req.body?.back || req.query?.back || '');
-  return b.startsWith(`/crm/${space}/`) && !b.includes('\\') && !b.startsWith('//') ? b : fallback;
+  return safeRedirect(req.body?.back || req.query?.back, `/crm/${space}/`, fallback);
 }
 
 router.get('/crm/:space/facts', spaceParam, (req, res) => {
@@ -1074,9 +1071,9 @@ router.post('/crm/:space/facts/:id/:action(project-add|project-remove|person-add
       const a = facts.deleteFact(id, space);
       flash(req, `Deleted: “${a.statement.slice(0, 120)}”`);
       let ref = '';
-      try { ref = new URL(req.get('referer') || '', 'https://x').pathname + new URL(req.get('referer') || '', 'https://x').search; } catch (_) {}
-      const back = factBack(req, space, '') || (ref.startsWith(`/crm/${space}/`) || ref === '/crm/review' ? ref : `/crm/${space}/facts`);
-      return res.redirect(back.startsWith(`/crm/${space}/facts/${id}`) ? `/crm/${space}/facts` : back);
+      try { const u = new URL(req.get('referer') || '', 'https://x'); ref = u.pathname + u.search; } catch (_) {}
+      const backTo = factBack(req, space, '') || (ref.startsWith(`/crm/${space}/`) || ref === '/crm/review' ? ref : `/crm/${space}/facts`);
+      return res.redirect(backTo.startsWith(`/crm/${space}/facts/${id}`) ? `/crm/${space}/facts` : backTo);
     }
     if (action === 'project-add') {
       const p = facts.addProject(id, req.body.projectId, space);
@@ -1131,27 +1128,28 @@ router.get('/crm/wispr/callback', async (req, res) => {
   res.redirect(`/crm/${space}/meetings`);
 });
 
-router.get('/crm/:space/meetings', spaceParam, async (req, res) => {
+router.get('/crm/:space/meetings', spaceParam, (req, res) => {
   const space = req.params.space;
   const meetings = require('../lib/crm/meetings');
   const speakerReview = require('../lib/crm/speaker-review');
-  const pending = require('../lib/crm/krisp').list().filter(d => d.status === 'pending');
+  const pending = require('../lib/crm/krisp').listPending();
   const speakerCtx = pending.length ? speakerReview.loadCrmContext() : null;
   res.render('crm/meetings', { page: 'meetings', title: 'Meetings', w: wispr.status(space), meetings: meetings.today(space),
     configured: !!process.env.KRISP_WEBHOOK_SECRET,
     held: pending.map(d => {
-      let raw = null, attendees = [], suggest = null;
-      try { raw = JSON.parse(d.raw_json); } catch { /* shown without parsed payload */ }
-      if (raw && ['wispr', 'transcript'].includes(d.origin)) attendees = (raw.meeting?.attendees || []).map(a => a && a.name).filter(x => typeof x === 'string' && x);
-      if (raw && d.origin === 'transcript') suggest = raw.event?.space || null;
+      const raw = d.raw || null;
+      const attendees = raw && ['wispr', 'transcript'].includes(d.origin)
+        ? (raw.meeting?.attendees || []).map(a => a && a.name).filter(x => typeof x === 'string' && x)
+        : [];
+      const suggest = raw && d.origin === 'transcript' ? raw.event?.space || null : null;
       const event = d.occurred_at ? meetings.eventFor(d) : null;
-      const review = d.review && d.review.speakers.length
+      const speakerData = d.review && d.review.speakers.length
         ? { ...d.review, speakers: speakerReview.matchSpeakers(d.review, { payload: raw, event, attendees, context: speakerCtx }) }
         : d.review;
-      return { ...d, review, attendees, suggest, event, ...meetings.naming({ key: d.id, recorded: d.title, event, occurred_at: d.occurred_at || d.received_at, names: attendees }) };
+      return { ...d, review: speakerData, attendees, suggest, event, ...meetings.naming({ key: d.id, recorded: d.title, event, occurred_at: d.occurred_at || d.received_at, names: attendees }) };
     }),
     recordings: meetings.recordings(space), capture: require('../lib/crm/wispr-capture').state(),
-    speakerPeople: speakerSuggestions(space),
+    speakerPeople: pending.length ? speakerSuggestions(space) : [],
     krispLast: crm().prepare("SELECT max(received_at) t FROM krisp_intake WHERE origin = 'krisp'").get().t,
   });
 });
@@ -1185,7 +1183,6 @@ router.post('/crm/:space/meetings/:action', spaceParam, requireSameOrigin, write
   res.redirect(`/crm/${space}/meetings`);
 });
 
-const upload = require('multer')({ storage: require('multer').memoryStorage(), limits: { fileSize: 20 * 1024 * 1024, files: 5 } });
 router.post('/crm/:space/upload', spaceParam, requireSameOrigin, writeLimiter, (req, res, next) => upload.array('files', 5)(req, res, err => {
   if (!err) return next();
   flash(req, err.code === 'LIMIT_FILE_SIZE' ? 'Each file must be under 20 MB.' : 'Upload failed: choose at most five files.', 'bad');

@@ -6,6 +6,8 @@
 const express = require('express');
 const multer = require('multer');
 const { createRateLimiter, requireSameOrigin } = require('../lib/security');
+const { requireDouglasAuth, flash, consumeFlash, fmt } = require('../lib/crm/route-helpers');
+const icon = require('../lib/crm/icons');
 const views = require('../lib/crm/views');
 const house = require('../lib/crm/house');
 const valuation = require('../lib/crm/house/valuation');
@@ -31,7 +33,9 @@ const tabs = [
 const tabPath = Object.fromEntries(tabs.map(([key, href]) => [key, href]));
 const currency = new Intl.NumberFormat('en-IE', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 });
 const dublinDay = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Dublin', year: 'numeric', month: '2-digit', day: '2-digit' });
+const dublinTime = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Dublin', hour: '2-digit', minute: '2-digit' });
 const dateLabel = new Intl.DateTimeFormat('en-IE', { timeZone: 'Europe/Dublin', day: 'numeric', month: 'short', year: 'numeric', weekday: 'short' });
+const parseFilterInt = val => (typeof val === 'string' && /^\d+$/.test(val.trim()) ? Number(val.trim()) : null);
 const ended = new Set(['cancelled', 'completed', 'declined', 'withdrawn', 'expired']);
 const checklist = [
   { kind: 'mortgage', title: 'Obtain mortgage approval in principle' },
@@ -108,28 +112,6 @@ function actualBathrooms(p, analysis = null) {
   return { value: '—', sub: 'Not recorded', tone: 'neutral' };
 }
 
-function requireAuth(req, res, next) {
-  if (req.portfolioUser === 'douglas' && req.session?.adminUser === 'douglas') return next();
-  res.redirect('/admin/login');
-}
-
-function flash(req, text, level = 'ok') { req.session.crmFlash = { text, level }; }
-
-function fmt(ts, style = 'short') {
-  if (!ts) return '—';
-  const d = new Date(ts * 1000);
-  const tz = { timeZone: 'Europe/Dublin' };
-  const todayKey = new Date().toLocaleDateString('en-GB', tz);
-  const key = d.toLocaleDateString('en-GB', tz);
-  const time = d.toLocaleTimeString('en-GB', { ...tz, hour: '2-digit', minute: '2-digit' });
-  if (style === 'time') return time;
-  if (key === todayKey) return style === 'date' ? 'Today' : `Today ${time}`;
-  const yesterday = new Date(Date.now() - 86400000).toLocaleDateString('en-GB', tz);
-  if (key === yesterday) return style === 'date' ? 'Yesterday' : `Yesterday ${time}`;
-  if (style === 'date') return d.toLocaleDateString('en-IE', { ...tz, weekday: 'short', day: 'numeric', month: 'short' });
-  return `${d.toLocaleDateString('en-IE', { ...tz, weekday: 'short', day: 'numeric', month: 'short' })} ${time}`;
-}
-
 function linkUrl(value) {
   try {
     const url = new URL(value);
@@ -184,8 +166,9 @@ function byDay(a, b) {
 
 function model(screen, filter = {}) {
   const data = house.dashboard();
-  const today = dublinDay.format(new Date());
-  const time = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Dublin', hour: '2-digit', minute: '2-digit' }).format(new Date());
+  const nowDate = new Date();
+  const today = dublinDay.format(nowDate);
+  const time = dublinTime.format(nowDate);
   const propertiesById = new Map(data.properties.map(p => [p.id, p]));
   const activeProperties = data.properties.filter(p => !['passed', 'closed'].includes(p.status));
   const events = [...data.events].sort((a, b) => (b.occurred_at || 0) - (a.occurred_at || 0));
@@ -199,7 +182,7 @@ function model(screen, filter = {}) {
   const nextActions = [...upcoming, ...deadlines.filter(future)].sort(byDay);
   const stage = typeof filter.stage === 'string' && Object.hasOwn(data.stages, filter.stage) ? filter.stage : '';
   const search = typeof filter.q === 'string' ? filter.q.trim().slice(0, 200) : '';
-  const parseFilterInt = val => (typeof val === 'string' && /^\d+$/.test(val.trim()) ? Number(val.trim()) : null);
+  const searchLower = search.toLowerCase();
   const minPrice = parseFilterInt(filter.minPrice);
   const maxPrice = parseFilterInt(filter.maxPrice);
   const minBeds = parseFilterInt(filter.minBeds);
@@ -209,7 +192,7 @@ function model(screen, filter = {}) {
   const listingStatus = ['active', 'sale_agreed', 'removed', 'sold', 'price_changed', 'needs_attention'].includes(filter.listingStatus)
     ? filter.listingStatus
     : '';
-  const matchesFilter = (p, skip = '') => {
+  const matchesBase = p => {
     if (stage && p.status !== stage) return false;
     if (listingStatus) {
       const tr = p.tracking;
@@ -220,39 +203,39 @@ function model(screen, filter = {}) {
       if (listingStatus === 'price_changed' && !tr?.latest_price_change) return false;
       if (listingStatus === 'needs_attention' && tr?.assess_status !== 'needs_attention' && !tr?.check_error && !tr?.sold_check_error) return false;
     }
-    if (search && ![p.title, p.address, p.eircode, p.seller_agency].filter(Boolean).join(' ').toLowerCase().includes(search.toLowerCase())) return false;
+    if (searchLower && ![p.title, p.address, p.eircode, p.seller_agency].filter(Boolean).join(' ').toLowerCase().includes(searchLower)) return false;
     if (minPrice != null && (p.asking_price == null || p.asking_price < minPrice)) return false;
     if (maxPrice != null && (p.asking_price == null || p.asking_price > maxPrice)) return false;
     if (minBeds != null && (p.beds == null || p.beds < minBeds)) return false;
-    if (skip !== 'baths' && minBaths != null && (p.baths == null || p.baths < minBaths)) return false;
-    if (skip !== 'commute' && maxCommute != null) {
-      const amEst = p.commute?.am_max ?? p.commute?.am_min;
-      if (amEst == null || amEst > maxCommute) return false;
-    }
-    if (skip !== 'broadband' && minBroadband) {
-      const bb = p.broadband?.status === 'ok' ? p.broadband : null;
-      if (!bb) return false;
-      if (minBroadband === 'full_fibre' && !bb.full_fibre) return false;
-      if (minBroadband === 'gigabit' && !(bb.full_fibre && (bb.max_speed_mbps || 0) >= 1000)) return false;
-    }
     return true;
   };
-  const visibleProperties = data.properties.filter(p => matchesFilter(p));
-  const hiddenNoBaths = minBaths != null ? data.properties.filter(p => p.baths == null && matchesFilter(p, 'baths')).length : 0;
-  const hiddenNoCommute = maxCommute != null ? data.properties.filter(p => (p.commute?.am_max ?? p.commute?.am_min) == null && matchesFilter(p, 'commute')).length : 0;
-  const hiddenNoBroadband = minBroadband ? data.properties.filter(p => p.broadband?.status !== 'ok' && matchesFilter(p, 'broadband')).length : 0;
-  const missingCommuteCount = data.properties.filter(p => !p.commute && (p.address || p.title)).length;
-  const missingBroadbandCount = data.properties.filter(p => p.broadband?.status !== 'ok' && (p.eircode || p.address || p.title)).length;
-  const comparisonIds = [...new Set([filter.compare].flat().filter(id => propertiesById.has(id)))];
-  const comparison = comparisonIds.map(id => propertiesById.get(id));
-  const valuationsById = new Map();
-  if (screen === 'properties') {
-    for (const p of visibleProperties) {
-      if (p.has_valuation) {
-        try { valuationsById.set(p.id, valuation.get(p)); } catch {}
-      }
+  const visibleProperties = [];
+  let hiddenNoBaths = 0, hiddenNoCommute = 0, hiddenNoBroadband = 0;
+  let missingCommuteCount = 0, missingBroadbandCount = 0;
+  for (const p of data.properties) {
+    if (!p.commute && (p.address || p.title)) missingCommuteCount += 1;
+    if (p.broadband?.status !== 'ok' && (p.eircode || p.address || p.title)) missingBroadbandCount += 1;
+    if (!matchesBase(p)) continue;
+    const okBaths = minBaths == null || (p.baths != null && p.baths >= minBaths);
+    const amEst = p.commute?.am_max ?? p.commute?.am_min;
+    const okCommute = maxCommute == null || (amEst != null && amEst <= maxCommute);
+    const bb = p.broadband?.status === 'ok' ? p.broadband : null;
+    const okBroadband = !minBroadband || (!!bb && (
+      (minBroadband === 'full_fibre' && bb.full_fibre)
+      || (minBroadband === 'gigabit' && bb.full_fibre && (bb.max_speed_mbps || 0) >= 1000)
+    ));
+    if (okBaths && okCommute && okBroadband) visibleProperties.push(p);
+    else {
+      if (minBaths != null && p.baths == null && okCommute && okBroadband) hiddenNoBaths += 1;
+      if (maxCommute != null && amEst == null && okBaths && okBroadband) hiddenNoCommute += 1;
+      if (minBroadband && !bb && okBaths && okCommute) hiddenNoBroadband += 1;
     }
   }
+  const comparisonIds = [...new Set([filter.compare].flat().filter(id => propertiesById.has(id)))];
+  const comparison = comparisonIds.map(id => propertiesById.get(id));
+  const valuationsById = screen === 'properties'
+    ? valuation.getMany(visibleProperties.filter(p => p.has_valuation))
+    : new Map();
 
   return {
     ...data, screen, tabs, base: BASE, today, propertiesById, valuationsById, events, archived, activeProperties, viewings, upcoming, offers,
@@ -265,13 +248,24 @@ function model(screen, filter = {}) {
   };
 }
 
-router.use(BASE, requireAuth, (req, res, next) => {
+// Mounted before the flash middleware so thumbnail requests never consume a flash message.
+router.get(`${BASE}/properties/:id/photo`, requireDouglasAuth, (req, res) => {
+  const photo = listing.getPropertyPhoto(req.params.id);
+  if (!photo || !photo.data) return res.status(404).send('Photo not found');
+  const etag = `"house-photo-${photo.property_id}-${photo.updated_at}"`;
+  if (req.headers['if-none-match'] === etag) return res.status(304).end();
+  res.set('Content-Type', photo.mime || 'image/jpeg');
+  res.set('Cache-Control', 'private, max-age=86400');
+  res.set('ETag', etag);
+  res.send(photo.data);
+});
+
+router.use(BASE, requireDouglasAuth, (req, res, next) => {
   res.set('Cache-Control', 'no-store');
-  res.locals.flash = req.session.crmFlash || null;
-  delete req.session.crmFlash;
+  consumeFlash(req, res);
   res.locals.ago = views.ago;
   res.locals.fmt = fmt;
-  res.locals.icon = require('../lib/crm/icons');
+  res.locals.icon = icon;
   res.locals.space = 'personal';
   res.locals.toolSpace = 'house';
   next();
@@ -284,7 +278,7 @@ function show(res, screen, data = model(screen)) {
 router.get(BASE, (req, res) => show(res, 'summary'));
 router.get(`${BASE}/streetview`, async (req, res) => {
   const id = typeof req.query.id === 'string' ? req.query.id.trim() : '';
-  const prop = id ? house.dashboard().properties.find(p => p.id === id) : null;
+  const prop = id ? house.getProperty(id) : null;
   if (prop && prop.listing_lat != null && prop.listing_lng != null) {
     return res.redirect(streetViewPanoUrl(prop.listing_lat, prop.listing_lng));
   }
@@ -318,16 +312,6 @@ function showProperty(req, res, locals = {}) {
     ...locals,
   });
 }
-router.get(`${BASE}/properties/:id/photo`, (req, res) => {
-  const photo = listing.getPropertyPhoto(req.params.id);
-  if (!photo || !photo.data) return res.status(404).send('Photo not found');
-  const etag = `"house-photo-${photo.property_id}-${photo.updated_at}"`;
-  if (req.headers['if-none-match'] === etag) return res.status(304).end();
-  res.set('Content-Type', photo.mime || 'image/jpeg');
-  res.set('Cache-Control', 'private, max-age=86400');
-  res.set('ETag', etag);
-  res.send(photo.data);
-});
 router.get(`${BASE}/properties/:id`, (req, res) => showProperty(req, res));
 router.get(`${BASE}/properties/:id/edit`, (req, res) => {
   const data = model('property-editor');
@@ -337,12 +321,11 @@ router.get(`${BASE}/properties/:id/edit`, (req, res) => {
 });
 router.get(`${BASE}/history`, (req, res) => {
   const data = model('history');
-  const parsePrice = val => (typeof val === 'string' && /^\d+$/.test(val.trim()) ? Number(val.trim()) : null);
   const allPrices = req.query.allPrices === '1';
   const explicitPrice = allPrices || Object.hasOwn(req.query, 'minPrice') || Object.hasOwn(req.query, 'maxPrice');
   const defaultMaxPrice = valuation.defaultHistoryMaxPrice(data.properties);
-  const minPrice = allPrices ? null : parsePrice(req.query.minPrice);
-  const maxPrice = explicitPrice ? (allPrices ? null : parsePrice(req.query.maxPrice)) : defaultMaxPrice;
+  const minPrice = allPrices ? null : parseFilterInt(req.query.minPrice);
+  const maxPrice = explicitPrice ? (allPrices ? null : parseFilterInt(req.query.maxPrice)) : defaultMaxPrice;
   const usingDefaultPriceCap = !explicitPrice && maxPrice != null;
   show(res, 'history', {
     ...data,
@@ -443,15 +426,22 @@ post('/properties/commutes', async (req, res) => {
   flash(req, message, 'bad');
   res.redirect(`${BASE}/properties`);
 });
-post('/properties/:id/commute', async (req, res) => {
-  const property = house.dashboard().properties.find(p => p.id === req.params.id);
-  if (!property) return res.status(404).send('Property not found');
+function propertyPost(path, { anchor, errorKey, extraError }, action) {
+  post(`/properties/:id/${path}`, async (req, res) => {
+    const property = house.getProperty(req.params.id);
+    if (!property) return res.status(404).send('Property not found');
+    const message = await action(property, req);
+    if (message) flash(req, message);
+    res.redirect(`${propertyUrl(property.id)}#${anchor}`);
+  }, (req, res, message) => {
+    showProperty(req, res.status(400), { [errorKey]: message, ...(extraError ? extraError(req) : {}) });
+  });
+}
+
+propertyPost('commute', { anchor: 'commute', errorKey: 'commuteError' }, async property => {
   await commute.calculateForProperty(property);
   tracker.syncAssessmentFlags(property.id);
-  flash(req, `Commute to ${commute.WORKPLACE.name} updated.`);
-  res.redirect(`${propertyUrl(property.id)}#commute`);
-}, (req, res, message) => {
-  showProperty(req, res.status(400), { commuteError: message });
+  return `Commute to ${commute.WORKPLACE.name} updated.`;
 });
 post('/properties/broadband', async (req, res) => {
   const missing = house.dashboard().properties
@@ -488,123 +478,70 @@ post('/properties/broadband', async (req, res) => {
   flash(req, message, 'bad');
   res.redirect(`${BASE}/properties`);
 });
-post('/properties/:id/broadband', async (req, res) => {
-  const property = house.dashboard().properties.find(p => p.id === req.params.id);
-  if (!property) return res.status(404).send('Property not found');
+propertyPost('broadband', { anchor: 'broadband', errorKey: 'broadbandError' }, async (property, req) => {
   const result = await broadband.checkForProperty(property, { eircode: req.body.eircode });
   tracker.syncAssessmentFlags(property.id);
-  if (result.status === 'needs_eircode') {
-    flash(req, 'Multiple addresses matched on Eircode Finder — choose the exact one below.');
-  } else {
-    flash(req, `Broadband checked for ${result.eircode}: ${result.tier_label}.`);
-  }
-  res.redirect(`${propertyUrl(property.id)}#broadband`);
-}, (req, res, message) => {
-  showProperty(req, res.status(400), { broadbandError: message });
+  return result.status === 'needs_eircode'
+    ? 'Multiple addresses matched on Eircode Finder — choose the exact one below.'
+    : `Broadband checked for ${result.eircode}: ${result.tier_label}.`;
 });
 post('/properties/:id', saveProperty, propertyFailure);
 
-function comparablePost(path, action) {
-  post(`/properties/:id/${path}`, async (req, res) => {
-    const property = house.dashboard().properties.find(p => p.id === req.params.id);
-    if (!property) return res.status(404).send('Property not found');
-    const message = await action(property, req);
-    if (message) flash(req, message);
-    res.redirect(`${propertyUrl(property.id)}#sold-price-estimate`);
-  }, (req, res, message) => {
-    showProperty(req, res.status(400), {
-      valuationError: message,
-      ...(path === 'comparables' ? { comparableForm: req.body } : {}),
-    });
-  });
-}
-
-comparablePost('valuation', async (property, req) => {
+propertyPost('valuation', { anchor: 'sold-price-estimate', errorKey: 'valuationError' }, async (property, req) => {
   const analysis = listing.get(property);
   const result = await valuation.refresh(property, { county: req.body.county, locality: req.body.locality, listing: analysis });
   tracker.syncAssessmentFlags(property.id);
   if (['unavailable', 'needs_location'].includes(result.status)) throw new Error(result.reason);
   return 'Comparable sales refreshed.';
 });
-comparablePost('comparables', (property, req) => {
+propertyPost('comparables', {
+  anchor: 'sold-price-estimate',
+  errorKey: 'valuationError',
+  extraError: req => ({ comparableForm: req.body }),
+}, (property, req) => {
   valuation.addComparable(property, req.body);
   return 'Daft sale added.';
 });
-comparablePost('comparables/:compId/remove', (property, req) => {
+propertyPost('comparables/:compId/remove', { anchor: 'sold-price-estimate', errorKey: 'valuationError' }, (property, req) => {
   valuation.removeComparable(property, req.params.compId);
   return 'Daft sale removed.';
 });
 
-post('/properties/:id/inspect', async (req, res) => {
-  const property = house.dashboard().properties.find(p => p.id === req.params.id);
-  if (!property) return res.status(404).send('Property not found');
+propertyPost('inspect', { anchor: 'listing-analysis', errorKey: 'listingError' }, async (property, req) => {
   const wantPhotos = req.body.photos !== '0';
   const result = await listing.inspect(property, { analyzePhotos: wantPhotos });
   if (result.photo_status === 'waiting') {
-    flash(req, wantPhotos
+    return wantPhotos
       ? 'Queued Daft listing & photo inspection on your home worker — this page updates automatically.'
-      : 'Queued Daft listing keyword check on your home worker — this page updates automatically.');
-  } else {
-    flash(req, 'Listing details and keywords updated.');
+      : 'Queued Daft listing keyword check on your home worker — this page updates automatically.';
   }
-  res.redirect(`${propertyUrl(property.id)}#listing-analysis`);
-}, (req, res, message) => {
-  showProperty(req, res.status(400), { listingError: message });
+  return 'Listing details and keywords updated.';
 });
 
-post('/properties/:id/track-check', async (req, res) => {
-  const property = house.dashboard().properties.find(p => p.id === req.params.id);
-  if (!property) return res.status(404).send('Property not found');
+propertyPost('track-check', { anchor: 'tracking', errorKey: 'trackingError' }, async property => {
   const r = await tracker.checkListingNow(property.id, { background: false });
-  if (r.queued) {
-    flash(req, 'Queued live Daft check on your home worker — this section updates automatically.');
-  } else if (r.tracking?.listing_state === 'removed') {
-    flash(req, 'Listing has been removed from Daft.ie — weekly sold-property search is now active.');
-  } else if (r.tracking?.listing_state === 'sale_agreed') {
-    flash(req, 'Daft listing checked: currently marked Sale Agreed.');
-  } else {
-    flash(req, 'Daft listing checked and up to date.');
-  }
-  res.redirect(`${propertyUrl(property.id)}#tracking`);
-}, (req, res, message) => {
-  showProperty(req, res.status(400), { trackingError: message });
+  if (r.queued) return 'Queued live Daft check on your home worker — this section updates automatically.';
+  if (r.tracking?.listing_state === 'removed') return 'Listing has been removed from Daft.ie — weekly sold-property search is now active.';
+  if (r.tracking?.listing_state === 'sale_agreed') return 'Daft listing checked: currently marked Sale Agreed.';
+  return 'Daft listing checked and up to date.';
 });
 
-post('/properties/:id/sold-search', async (req, res) => {
-  const property = house.dashboard().properties.find(p => p.id === req.params.id);
-  if (!property) return res.status(404).send('Property not found');
+propertyPost('sold-search', { anchor: 'tracking', errorKey: 'trackingError' }, async property => {
   const r = await tracker.runSoldSearchForProperty(property.id, { background: false });
-  if (r.found) {
-    flash(req, `Sold record found: ${cost(r.match.sold)} on ${entryDate(r.match.day)}.`);
-  } else if (r.error) {
-    throw new Error(r.error);
-  } else {
-    flash(req, 'Not on Daft Sold or the Property Price Register yet — will check again next week.');
-  }
-  res.redirect(`${propertyUrl(property.id)}#tracking`);
-}, (req, res, message) => {
-  showProperty(req, res.status(400), { trackingError: message });
+  if (r.found) return `Sold record found: ${cost(r.match.sold)} on ${entryDate(r.match.day)}.`;
+  if (r.error) throw new Error(r.error);
+  return 'Not on Daft Sold or the Property Price Register yet — will check again next week.';
 });
 
-post('/properties/:id/assess-retry', (req, res) => {
-  const property = house.dashboard().properties.find(p => p.id === req.params.id);
-  if (!property) return res.status(404).send('Property not found');
+propertyPost('assess-retry', { anchor: 'tracking', errorKey: 'trackingError' }, property => {
   tracker.retryAssessment(property.id);
-  flash(req, 'Queued missing assessments — the Hub will process them automatically.');
-  res.redirect(`${propertyUrl(property.id)}#tracking`);
-}, (req, res, message) => {
-  showProperty(req, res.status(400), { trackingError: message });
+  return 'Queued missing assessments — the Hub will process them automatically.';
 });
 
-post('/properties/:id/track-pause', (req, res) => {
-  const property = house.dashboard().properties.find(p => p.id === req.params.id);
-  if (!property) return res.status(404).send('Property not found');
+propertyPost('track-pause', { anchor: 'tracking', errorKey: 'trackingError' }, (property, req) => {
   const paused = req.body.paused === '1';
   tracker.setTrackingPaused(property.id, paused);
-  flash(req, paused ? 'Automated tracking paused for this property.' : 'Automated tracking resumed for this property.');
-  res.redirect(`${propertyUrl(property.id)}#tracking`);
-}, (req, res, message) => {
-  showProperty(req, res.status(400), { trackingError: message });
+  return paused ? 'Automated tracking paused for this property.' : 'Automated tracking resumed for this property.';
 });
 
 router.post(`${BASE}/properties/:id/photos`, requireSameOrigin, writeLimiter, (req, res, next) => {
@@ -614,7 +551,7 @@ router.post(`${BASE}/properties/:id/photos`, requireSameOrigin, writeLimiter, (r
     showProperty(req, res.status(400), { listingError: msg });
   });
 }, (req, res) => {
-  const property = house.dashboard().properties.find(p => p.id === req.params.id);
+  const property = house.getProperty(req.params.id);
   if (!property) return res.status(404).send('Property not found');
   try {
     listing.analyzeUploadedPhotos(property, req.files);

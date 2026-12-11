@@ -109,46 +109,70 @@
   if (pollEl) {
     const ms = Math.max(3000, Number(pollEl.getAttribute('data-poll-interval')) || 6000);
     const url = pollEl.getAttribute('data-poll-url') || window.location.href;
+    let timer = null;
+    let activePolling = true;
+    const schedule = delay => {
+      clearTimeout(timer);
+      if (!activePolling || document.hidden) return;
+      timer = setTimeout(poll, delay);
+    };
     const poll = async () => {
-      if (document.hidden) { setTimeout(poll, ms); return; }
+      if (document.hidden || !activePolling) return;
       try {
         const res = await fetch(url, { credentials: 'same-origin', headers: { 'X-Requested-With': 'poll' } });
-        if (!res.ok) { setTimeout(poll, ms); return; }
+        if (!res.ok) { schedule(ms); return; }
         const html = await res.text();
         const doc = new DOMParser().parseFromString(html, 'text/html');
         const nextMain = doc.querySelector('main.canvas .column, main.tool-canvas .column');
         const curMain = document.querySelector('main.canvas .column, main.tool-canvas .column');
-        const stillWaiting = !!doc.querySelector('[data-poll-interval]');
-        if (nextMain && curMain) {
+        activePolling = !!doc.querySelector('[data-poll-interval]');
+        if (nextMain && curMain && curMain.innerHTML !== nextMain.innerHTML) {
           // Only replace if user isn't actively typing in an input inside main.
           const active = document.activeElement;
           const typing = active && curMain.contains(active) && /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName);
-          if (!typing) curMain.innerHTML = nextMain.innerHTML;
+          if (!typing) {
+            curMain.innerHTML = nextMain.innerHTML;
+            syncAllWaSpaces();
+          }
         }
-        if (stillWaiting) setTimeout(poll, ms);
+        schedule(ms);
       } catch (_) {
-        setTimeout(poll, ms * 2);
+        schedule(ms * 2);
       }
     };
-    setTimeout(poll, ms);
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) clearTimeout(timer);
+      else if (activePolling) schedule(500);
+    });
+    schedule(ms);
   }
 
   // ── WhatsApp approval: filter single Project dropdown by chosen Space ────
-  document.querySelectorAll('[data-wa-space]').forEach(spaceSel => {
+  function syncWaSpace(spaceSel) {
     const form = spaceSel.closest('form');
     const projSel = form?.querySelector('[data-wa-project]');
     if (!projSel) return;
-    const sync = () => {
-      const sp = spaceSel.value;
-      for (const opt of projSel.options) {
-        const optSpace = opt.getAttribute('data-space');
-        if (!optSpace) { opt.hidden = false; continue; }
-        opt.hidden = optSpace !== sp;
-      }
-      if (projSel.selectedOptions[0]?.hidden) projSel.value = '';
-    };
-    spaceSel.addEventListener('change', sync);
-    sync();
+    const sp = spaceSel.value;
+    for (const opt of projSel.options) {
+      const optSpace = opt.getAttribute('data-space');
+      if (!optSpace) { opt.hidden = false; continue; }
+      opt.hidden = optSpace !== sp;
+    }
+    if (projSel.selectedOptions[0]?.hidden) projSel.value = '';
+  }
+  function syncAllWaSpaces() {
+    document.querySelectorAll('[data-wa-space]').forEach(syncWaSpace);
+  }
+  syncAllWaSpaces();
+  document.addEventListener('change', e => {
+    const t = e.target;
+    if (!(t instanceof HTMLElement)) return;
+    if (t.matches('[data-wa-space]')) { syncWaSpace(t); return; }
+    if (t instanceof HTMLInputElement && t.hasAttribute('data-check-all')) {
+      const targetName = t.getAttribute('data-check-all');
+      const form = t.closest('form') || document;
+      form.querySelectorAll(`input[type="checkbox"][name="${targetName}"]`).forEach(b => { b.checked = t.checked; });
+    }
   });
 
   // ── Keyboard shortcuts on "Who is this?" triage screen ───────────────────
@@ -173,24 +197,14 @@
     });
   }
 
-  // ── Bulk select all checkboxes (Imports, Facts) ──────────────────────────
-  document.querySelectorAll('[data-check-all]').forEach(master => {
-    const targetName = master.getAttribute('data-check-all');
-    const form = master.closest('form') || document;
-    const boxes = () => [...form.querySelectorAll(`input[type="checkbox"][name="${targetName}"]`)];
-    master.addEventListener('change', () => {
-      for (const b of boxes()) b.checked = master.checked;
-    });
-  });
-
   // ── Collapsible mobile task filters ──────────────────────────────────────
-  document.querySelectorAll('[data-filter-toggle]').forEach(btn => {
+  document.addEventListener('click', e => {
+    const btn = e.target instanceof Element ? e.target.closest('[data-filter-toggle]') : null;
+    if (!btn) return;
     const targetId = btn.getAttribute('aria-controls');
     const panel = targetId ? document.getElementById(targetId) : null;
     if (!panel) return;
-    btn.addEventListener('click', () => {
-      const open = panel.classList.toggle('is-open');
-      btn.setAttribute('aria-expanded', String(open));
-    });
+    const open = panel.classList.toggle('is-open');
+    btn.setAttribute('aria-expanded', String(open));
   });
 })();

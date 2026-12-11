@@ -37,39 +37,39 @@ app.set('view engine', 'ejs');
 app.set('views', path.join(__dirname, 'views'));
 app.disable('x-powered-by');
 
+const CSP = [
+  "default-src 'self'",
+  "base-uri 'self'",
+  "object-src 'none'",
+  "frame-ancestors 'none'",
+  "img-src 'self' data: https:",
+  "font-src 'self' https://fonts.gstatic.com",
+  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net",
+  "script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://unpkg.com",
+  "connect-src 'self'",
+].join('; ');
+const KRISP_WEBHOOK_RE = /^\/api\/krisp\/webhook\/?$/;
+
 app.use((req, res, next) => {
   res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
-  res.setHeader(
-    'Content-Security-Policy',
-    [
-      "default-src 'self'",
-      "base-uri 'self'",
-      "object-src 'none'",
-      "frame-ancestors 'none'",
-      "img-src 'self' data: https:",
-      "font-src 'self' https://fonts.gstatic.com",
-      "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net",
-      "script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://unpkg.com",
-      "connect-src 'self'",
-    ].join('; ')
-  );
+  res.setHeader('Content-Security-Policy', CSP);
   if (isProduction) {
     res.setHeader('Strict-Transport-Security', 'max-age=15552000; includeSubDomains');
   }
   next();
 });
+app.use(express.static(path.join(__dirname, 'public'), { maxAge: isProduction ? '5m' : 0 }));
 app.use(express.json({ limit: '10mb' }));
 app.use((err, req, res, next) => {
-  if (/^\/api\/krisp\/webhook\/?$/.test(req.path) && ['entity.parse.failed', 'entity.too.large'].includes(err.type)) {
+  if (KRISP_WEBHOOK_RE.test(req.path) && ['entity.parse.failed', 'entity.too.large'].includes(err.type)) {
     return res.status(err.type === 'entity.too.large' ? 413 : 400).json({ error: err.type === 'entity.too.large' ? 'Payload too large' : 'Invalid JSON' });
   }
   next(err);
 });
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
-app.use(express.static(path.join(__dirname, 'public')));
 
 app.use(session({
   store: new BetterSqliteSessionStore(),
@@ -95,7 +95,7 @@ app.use(require('./lib/job-origin').middleware);
 function portfolioHost(req, res, next, user) {
   req.portfolioUser = user;
   if (user === 'douglas') {
-    if (/^\/api\/krisp\/webhook\/?$/.test(req.path)) return krispCaptureRouter(req, res, next);
+    if (KRISP_WEBHOOK_RE.test(req.path)) return krispCaptureRouter(req, res, next);
     if (req.path.startsWith('/api/subscription-agent/')) return workerRouter(req, res, next);
     if (req.path === '/flights' || req.path.startsWith('/api/flights')) return flightsRouter(req, res, next);
     if (req.path === '/money' || req.path.startsWith('/money/')) return moneyRouter(req, res, next);
@@ -120,7 +120,7 @@ function portfolioHost(req, res, next, user) {
 
 app.use((req, res, next) => {
   const host = req.hostname;
-  if (host === 'dchat.mclellan.scot' && /^\/api\/krisp\/webhook\/?$/.test(req.path)) return krispCaptureRouter(req, res, next);
+  if (host === 'dchat.mclellan.scot' && KRISP_WEBHOOK_RE.test(req.path)) return krispCaptureRouter(req, res, next);
   if (host === 'douglas.mclellan.scot') return portfolioHost(req, res, next, 'douglas');
   if (host === 'nakai.mclellan.scot') return portfolioHost(req, res, next, 'nakai');
 
