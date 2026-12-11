@@ -38,6 +38,7 @@ const run = extra => agent.runSubscriptionText({ feature: 'crm_atomise', systemP
 test('failures are told apart: this machine (sign-in, limit, missing) vs the model', () => {
   const c = m => agent.classifyFailure(m, 'claude');
   assert.deepEqual(c('local subscription runner exited 1: Failed to authenticate: this login reached its time limit'), { kind: 'signin', reason: 'Claude sign-in expired' });
+  assert.deepEqual(c("Claude Code can't use your Claude subscription, usually because a payment is past due"), { kind: 'signin', reason: 'Claude sign-in expired' });
   assert.deepEqual(c("usage_limit_reached: You've hit your 5-hour limit · resets 10:30pm (Europe/Dublin)"), { kind: 'limit', reason: 'Claude usage limit (resets 10:30pm)' });
   assert.equal(c('spawn /x/claude ENOENT').kind, 'missing');
   assert.equal(c('model at capacity').kind, 'other');

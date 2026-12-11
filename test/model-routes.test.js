@@ -15,33 +15,41 @@ const original = Object.fromEntries(keys.map(k => [k, process.env[k]]));
 beforeEach(() => db.hub().exec('DELETE FROM model_routes; DELETE FROM subscription_agent_jobs; DELETE FROM model_workers;'));
 after(() => { for (const k of keys) original[k] === undefined ? delete process.env[k] : process.env[k] = original[k]; fs.rmSync(tmp, { recursive: true, force: true }); });
 
-test('every queued job is matched to its function and carries today’s lanes unchanged', () => {
+test('every queued job is matched to its function and routes with zero Claude defaults', () => {
   const lanes = (feature, meta) => routes.forJob(feature, { meta }).lanes.map(l => `${l.runner}/${l.model}/${l.effort}`);
-  assert.deepEqual(lanes('crm_atomise', { taskHelp: 't1' }), ['claude/opus/medium', 'codex/gpt-5.6-luna/high', 'grok/grok-4.7/high']);
-  assert.deepEqual(lanes('crm_atomise', { sourceId: 's1' }), ['claude/sonnet/medium', 'codex/gpt-5.6-luna/high', 'grok/grok-4.7/high']);
-  assert.deepEqual(lanes('crm_report', { digest: 'd1' }), ['claude/opus/high', 'codex/gpt-5.6-luna/high', 'grok/grok-4.7/high']);
-  assert.deepEqual(lanes('crm_briefing_search', {}), ['claude/sonnet/medium', 'grok/grok-4.7/high']);
+  assert.deepEqual(lanes('crm_atomise', { taskHelp: 't1' }), ['antigravity/gemini-4-neon/medium', 'codex/gpt-6.2-sol/medium', 'codex/gpt-6.1-terra/medium']);
+  assert.deepEqual(lanes('crm_atomise', { sourceId: 's1' }), ['antigravity/gemini-4-neon/medium', 'codex/gpt-6.1-terra/medium', 'codex/gpt-6-luna/low']);
+  assert.deepEqual(lanes('crm_atomise', { taskLength: 't1' }), ['codex/gpt-6-luna/low', 'codex/gpt-6.1-terra/medium', 'antigravity/gemini-4-neon/medium']);
+  assert.deepEqual(lanes('crm_atomise', { standing: 'p1' }), ['codex/gpt-6.1-terra/medium', 'codex/gpt-6-luna/low', 'antigravity/gemini-4-neon/medium']);
+  assert.deepEqual(lanes('crm_report', { digest: 'd1' }), ['codex/gpt-6.2-sol/high', 'antigravity/gemini-4-neon/high', 'codex/gpt-6.1-terra/medium']);
+  assert.deepEqual(lanes('crm_briefing_search', {}), ['codex/gpt-6.2-sol/medium', 'codex/gpt-6.1-terra/medium', 'grok/grok-4.7/high']);
+  assert.deepEqual(lanes('crm_money_read', {}), ['codex/gpt-6.2-sol/medium', 'codex/gpt-6.1-terra/medium', 'codex/gpt-6-luna/low']);
   assert.equal(routes.forJob('crm_report', { meta: { report: 'r1' } }).fn, 'report');
   assert.equal(routes.forJob('crm_money_mail', { meta: { moneyOrders: 'b' } }).fn, 'money_orders');
   assert.equal(routes.forJob('crm_money_mail', { meta: { moneyMail: 'b' } }).fn, 'money_mail');
   assert.equal(routes.forJob('hub_chat', null).fn, 'site_chat');
   assert.equal(routes.forJob('crm_atomise', { meta: { somethingNew: 1 } }), null, 'an unlisted job keeps its old routing');
-  for (const def of routes.FUNCTIONS) assert.ok(routes.choices(def.fn).includes(def.lanes[0]), def.fn);
+  for (const def of routes.FUNCTIONS) {
+    for (const k of def.lanes.filter(Boolean)) {
+      assert.ok(routes.choices(def.fn).includes(k), `${def.fn} lane ${k}`);
+      assert.notEqual(routes.MODELS[k].runner, 'claude', `${def.fn} must not default to Claude`);
+    }
+  }
 });
 
 test('a saved choice reaches the queued job; models that cannot do the job are refused', () => {
-  routes.save('digest', ['gemini-neon', 'claude-opus', 'grok']);
+  routes.save('digest', ['gemini-neon', 'chatgpt-sol', 'grok']);
   const q = jobs.enqueue({ feature: 'crm_report', dedupeKey: 'digest-1', payload: { systemPrompt: 's', userPrompt: 'u', meta: { digest: 'd1' }, runner: 'claude', model: 'opus' } });
   const p = JSON.parse(db.hub().prepare('SELECT payload FROM subscription_agent_jobs WHERE id = ?').get(q.jobId).payload);
   assert.equal(p.fn, 'digest');
-  assert.deepEqual(p.lanes.map(l => l.key), ['gemini-neon', 'claude-opus', 'grok']);
+  assert.deepEqual(p.lanes.map(l => l.key), ['gemini-neon', 'chatgpt-sol', 'grok']);
   assert.deepEqual([p.runner, p.model, p.effort], ['antigravity', 'gemini-4-neon', 'high'], 'old workers still run the main choice');
   assert.throws(() => routes.save('money_read', ['gemini-neon']), /can only|choose a main model/);
-  assert.throws(() => routes.save('briefing_search', ['chatgpt']), /choose a main model/);
+  assert.throws(() => routes.save('briefing_search', ['gemini-neon']), /choose a main model/);
   assert.throws(() => routes.save('digest', ['grok', 'grok']), /each model once/);
-  assert.deepEqual(routes.save('digest', ['claude-opus', 'chatgpt']), ['claude-opus', 'chatgpt']);
-  assert.deepEqual(routes.laneKeys('digest'), ['claude-opus', 'chatgpt']);
-  routes.save('digest', ['claude-opus', 'chatgpt', 'grok']);
+  assert.deepEqual(routes.save('digest', ['claude-opus', 'chatgpt-sol']), ['claude-opus', 'chatgpt-sol']);
+  assert.deepEqual(routes.laneKeys('digest'), ['claude-opus', 'chatgpt-sol']);
+  routes.save('digest', ['chatgpt-sol', 'gemini-neon', 'chatgpt-terra']);
   assert.equal(db.hub().prepare('SELECT COUNT(*) n FROM model_routes').get().n, 0, 'the default is not stored');
 });
 
@@ -52,12 +60,12 @@ test('workers report what they have installed; activity counts the model and mac
   assert.deepEqual(w[0].available, { claude: true, codex: true, grok: true, antigravity: false });
   const add = (id, feature, meta, status, result, by) => db.hub().prepare(`INSERT INTO subscription_agent_jobs(id, feature, dedupe_key, payload, status, claimed_by, result_json, created_at, updated_at)
     VALUES(?, ?, ?, ?, ?, ?, ?, unixepoch(), unixepoch())`).run(id, feature, id, JSON.stringify({ meta }), status, by, result ? JSON.stringify({ meta: result }) : null);
-  add('a', 'crm_atomise', { taskHelp: 1 }, 'completed', { runner: 'claude', model: 'opus' }, 'mac:douglass-mini.home.arpa');
-  add('b', 'crm_atomise', { taskHelp: 2 }, 'completed', { runner: 'codex', model: 'gpt-5.6-luna', fallbackFrom: 'claude/opus' }, 'dev-server-fast');
+  add('a', 'crm_atomise', { taskHelp: 1 }, 'completed', { runner: 'antigravity', model: 'gemini-4-neon' }, 'mac:douglass-mini.home.arpa');
+  add('b', 'crm_atomise', { taskHelp: 2 }, 'completed', { runner: 'codex', model: 'gpt-6.2-sol', fallbackFrom: 'antigravity/gemini-4-neon' }, 'dev-server-fast');
   add('c', 'crm_atomise', { taskHelp: 3 }, 'failed', null, 'mac:douglass-mini.home.arpa');
   const a = routes.activity().task_help;
   assert.deepEqual([a.runs, a.done, a.failed, a.standIn], [3, 2, 1, 1]);
-  assert.deepEqual(a.models, { 'Claude Opus': 1, ChatGPT: 1 });
+  assert.deepEqual(a.models, { 'Gemini Neon': 1, 'ChatGPT Sol 6.2': 1 });
   assert.deepEqual(a.machines, { 'Mac mini': 1, 'Dev server': 1 });
 });
 

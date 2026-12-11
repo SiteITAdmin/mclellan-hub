@@ -68,7 +68,11 @@ test('Codex: --json events give the answer and the tokens; plain text still work
   const cfg = { runner: 'codex', model: 'gpt-5.6-luna' };
   const args = agent.commandFor(cfg, 'sys').args;
   assert.ok(args.includes('--json'));
+  assert.ok(!args.includes('--search') && args.includes('web_search="disabled"'), 'web search stays off unless allowTools is set');
   assert.equal(args.at(-1), '-', 'stdin marker stays last so --image flags can go before it');
+  const searchArgs = agent.commandFor({ ...cfg, allowTools: true }, 'sys').args;
+  assert.deepEqual(searchArgs.slice(0, 2), ['--search', 'exec'], 'allowTools turns on Codex live web search');
+  assert.ok(!searchArgs.includes('web_search="disabled"'));
   assert.equal(agent.textFromOutput(cfg, codexJsonl), 'fake answer');
   assert.deepEqual(agent.runInfoFromOutput(cfg, codexJsonl), {
     modelId: 'gpt-5.6-luna',
@@ -147,6 +151,9 @@ test('model names carry their version when the job recorded one', () => {
   assert.equal(routes.modelIdLabel('claude-haiku-4-5-20251001'), 'Claude Haiku 4.5');
   assert.equal(routes.modelIdLabel('claude-opus-5'), 'Claude Opus 5');
   assert.equal(routes.modelIdLabel('gpt-5.6-luna'), 'GPT-5.6 Luna');
+  assert.equal(routes.modelIdLabel('gpt-6.2-sol'), 'GPT-6.2 Sol');
+  assert.equal(routes.modelIdLabel('gpt-6.1-terra'), 'GPT-6.1 Terra');
+  assert.equal(routes.modelIdLabel('gpt-6-luna'), 'GPT-6 Luna');
   assert.equal(routes.modelIdLabel('grok-4.7-build'), 'Grok 4.7');
   assert.equal(routes.modelIdLabel('gemini-4-neon'), 'Gemini 4 Neon');
   assert.equal(routes.modelIdLabel('sonnet'), null);

@@ -68,16 +68,17 @@ test('the models page lists every function with three choices and saves only val
     const page = await (await fetch(`${base}/models`)).text();
     for (const name of ['Morning email', 'Task help', 'Bank screenshots and statements', 'Briefing news search', 'House-hunting mail']) assert.match(page, new RegExp(name));
     assert.match(page, /name="lanes\[digest\]\[0\]"[\s\S]*?<option value="gemini-neon">Gemini Neon<\/option>/);
+    assert.match(page, /name="lanes\[digest\]\[0\]"[\s\S]*?<option value="chatgpt-sol" selected>ChatGPT Sol 6\.2<\/option>/);
     assert.doesNotMatch(page.slice(page.indexOf('lanes[money_read][0]'), page.indexOf('lanes[money_read][1]')), /gemini-neon/, 'Gemini cannot read PDF pages here');
     assert.match(page, /AeroDataBox/);
     assert.strictEqual((await post({ 'lanes[digest][0]': 'gemini-neon' }, null)).status, 403, 'a cross-site post is refused');
     const bad = await post({ 'lanes[money_read][0]': 'gemini-neon', 'lanes[digest][0]': 'gemini-neon' });
     assert.strictEqual(bad.status, 400);
     assert.match(await bad.text(), /Nothing was saved[\s\S]*Bank screenshots and statements: that model can/);
-    assert.deepStrictEqual(require('../lib/model-routes').laneKeys('digest'), ['claude-opus', 'chatgpt', 'grok'], 'nothing saved when one row is wrong');
-    const ok = await post({ 'lanes[digest][0]': 'gemini-neon', 'lanes[digest][1]': 'claude-opus', 'lanes[digest][2]': '' });
+    assert.deepStrictEqual(require('../lib/model-routes').laneKeys('digest'), ['chatgpt-sol', 'gemini-neon', 'chatgpt-terra'], 'nothing saved when one row is wrong');
+    const ok = await post({ 'lanes[digest][0]': 'gemini-neon', 'lanes[digest][1]': 'chatgpt-sol', 'lanes[digest][2]': '' });
     assert.strictEqual(ok.headers.get('location'), '/models?saved=1');
-    assert.deepStrictEqual(require('../lib/model-routes').laneKeys('digest'), ['gemini-neon', 'claude-opus']);
+    assert.deepStrictEqual(require('../lib/model-routes').laneKeys('digest'), ['gemini-neon', 'chatgpt-sol']);
     assert.match(await (await fetch(`${base}/models?saved=1`)).text(), /Saved\. New jobs use these choices/);
   } finally { server.close(); }
 });
