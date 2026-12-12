@@ -3,11 +3,27 @@
 <section class="grid first">
   <div class="panel s8">
     <%- include('_muse-setup') %>
-    <p>Once Muse asks for a credential, enter the key below in its secure credential form. Keep it out of the conversation.</p>
+    <p>Copy the entire key into Muse’s secure credential form. It starts with <strong>muse_wa_</strong>. Leave off “Bearer” and keep the key out of the conversation.</p>
     <div class="field">
       <label for="muse-key">Read-only key · shown once</label>
       <input class="input" type="text" id="muse-key" readonly autocomplete="off" spellcheck="false" value="<%= key %>">
     </div>
+    <button class="btn small" type="button" id="copy-muse-key">Copy key</button>
+    <span id="muse-copy-status" role="status"></span>
+    <script>
+      document.getElementById('copy-muse-key').addEventListener('click', async () => {
+        const input = document.getElementById('muse-key');
+        const status = document.getElementById('muse-copy-status');
+        try {
+          await navigator.clipboard.writeText(input.value);
+          status.textContent = 'Key copied';
+        } catch {
+          input.focus();
+          input.setSelectionRange(0, input.value.length);
+          status.textContent = 'Select Copy to copy the full key.';
+        }
+      });
+    </script>
     <p class="subline">Anyone with this key can read approved Personal WhatsApp conversations. If you lose it, revoke it and create another.</p>
     <a class="btn small" href="/crm/whatsapp#muse">Manage access</a>
   </div>

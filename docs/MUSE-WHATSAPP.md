@@ -14,6 +14,8 @@ Messages appear after five quiet minutes and the next settlement tick. Search co
 
 Send a JSON body to `POST https://douglas.mclellan.scot/api/crm/muse/whatsapp` with `Authorization: Bearer <key>`. Keep the key and queries out of URLs. This is a read operation.
 
+If Muse asks for an API key header, use `X-API-Key` with the full key as its value. Use only one authentication header. On HTTP 401, ask Muse for the response's `code` field alone. `missing_key` means neither header arrived. `multiple_credentials` means both were supplied. `invalid_key_format` means the value did not match the Hub key format. `key_not_recognised` means the value did not match an active key. Never share headers or the key for troubleshooting.
+
 ```json
 {"view":"messages","query":"Saturday","since":"2026-12-01T00:00:00Z","limit":10}
 ```

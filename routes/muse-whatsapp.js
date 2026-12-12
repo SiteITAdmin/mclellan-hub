@@ -1,7 +1,7 @@
 'use strict';
 
 const express = require('express');
-const { bearerToken, createRateLimiter } = require('../lib/security');
+const { createRateLimiter } = require('../lib/security');
 const muse = require('../lib/crm/muse-whatsapp');
 const whatsapp = require('../lib/crm/whatsapp');
 
@@ -14,8 +14,13 @@ router.use('/api/crm/muse', (req, res, next) => {
 });
 router.post('/api/crm/muse/whatsapp', limit, (req, res) => {
   try {
-    const key = bearerToken(req);
-    if (!muse.authorised(key)) return res.status(401).json({ error: 'Unauthorized' });
+    const { key, code } = muse.authenticate(req.headers);
+    if (!key) {
+      console.warn('[muse-whatsapp] Authentication failed:', code);
+      res.set('WWW-Authenticate', 'Bearer realm="Personal WhatsApp"');
+      return res.status(401).json({ error: 'Unauthorized', code,
+        hint: 'Use the full Hub key as a Bearer token or X-API-Key. Send only one of these headers.' });
+    }
     if (whatsapp.isPaused()) return res.status(503).json({ error: 'WhatsApp access paused' });
     if (!req.is('application/json')) return res.status(415).json({ error: 'Send a JSON body' });
     res.json(muse.search(req.body, key));

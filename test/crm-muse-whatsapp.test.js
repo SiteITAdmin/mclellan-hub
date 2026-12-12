@@ -114,6 +114,38 @@ test('knowledge requires active single-source evidence in the actual message bod
     'a time filter cannot turn an ambiguous quote into proof of who said it');
 });
 
+test('connector header formats validate the same secret and failures only return safe codes', async t => {
+  const app = express();
+  app.use(express.json(), require('../routes/muse-whatsapp'));
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise(resolve => server.once('listening', resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const url = 'http://127.0.0.1:' + server.address().port + endpoint;
+  const request = headers => fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers },
+    body: JSON.stringify({ view: 'chats' }) });
+  const key = muse.issueKey();
+  seed('one', 'Family');
+  const expected = muse.search({ view: 'chats' }, key);
+  for (const headers of [{ authorization: 'bearer ' + key }, { authorization: 'Bearer Bearer ' + key },
+    { authorization: key }, { 'X-API-Key': key }]) {
+    const r = await request(headers);
+    assert.equal(r.status, 200);
+    assert.deepEqual(await r.json(), expected);
+  }
+  const wrong = key.slice(0, -1) + (key.endsWith('A') ? 'B' : 'A');
+  for (const [headers, code] of [[{}, 'missing_key'], [{ authorization: key, 'X-API-Key': key }, 'multiple_credentials'],
+    [{ authorization: 'Bearer ' + key.slice(0, -1) }, 'invalid_key_format'], [{ 'X-API-Key': wrong }, 'key_not_recognised']]) {
+    const response = await request(headers);
+    assert.equal(response.status, 401);
+    assert.match(response.headers.get('www-authenticate'), /^Bearer /);
+    const data = await response.json();
+    assert.equal(data.code, code);
+    assert.doesNotMatch(JSON.stringify(data), /muse_wa_|Family/);
+  }
+  muse.revoke();
+  assert.equal((await request({ 'X-API-Key': key })).status, 401);
+});
+
 test('owner-only key lifecycle and authenticated read-only JSON requests', async t => {
   const app = express();
   app.set('views', path.resolve(__dirname, '../views'));
