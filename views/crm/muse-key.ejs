@@ -1,0 +1,15 @@
+<%- include('_top') %>
+<div class="title-row"><h1>Connect Muse</h1></div>
+<section class="grid first">
+  <div class="panel s8">
+    <%- include('_muse-setup') %>
+    <p>Once Muse asks for a credential, enter the key below in its secure credential form. Keep it out of the conversation.</p>
+    <div class="field">
+      <label for="muse-key">Read-only key · shown once</label>
+      <input class="input" type="text" id="muse-key" readonly autocomplete="off" spellcheck="false" value="<%= key %>">
+    </div>
+    <p class="subline">Anyone with this key can read approved Personal WhatsApp conversations. If you lose it, revoke it and create another.</p>
+    <a class="btn small" href="/crm/whatsapp#muse">Manage access</a>
+  </div>
+</section>
+<%- include('_bottom') %>

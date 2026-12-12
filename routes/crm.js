@@ -24,6 +24,7 @@ const calendar = require('../lib/crm/calendar');
 const taskJobs = require('../lib/crm/task-jobs');
 const planner = require('../lib/crm/planner');
 const { crm } = require('../lib/crm/db');
+const museWhatsapp = require('../lib/crm/muse-whatsapp');
 
 const router = express.Router();
 const writeLimiter = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 300, keyPrefix: 'crm-write' });
@@ -329,9 +330,25 @@ router.get('/crm/whatsapp', (req, res) => {
   res.render('crm/whatsapp', {
     page: 'settings', space: null, title: 'WhatsApp',
     chats: whatsapp.list(), hb: whatsapp.lastHeartbeat(), paused: whatsapp.isPaused(),
+    museEnabled: museWhatsapp.enabled(),
     projectsBySpace: Object.fromEntries(SPACES.map(sp => [sp, crm().prepare('SELECT id, name FROM projects WHERE space = ? ORDER BY name COLLATE NOCASE').all(sp)])),
     lastMessage: Number(setting('whatsapp_last_message_at')) || null,
   });
+});
+
+router.post('/crm/whatsapp/muse/:action(create|revoke)', requireSameOrigin, writeLimiter, (req, res) => {
+  res.set('Cache-Control', 'private, no-store');
+  if (req.params.action === 'revoke') {
+    museWhatsapp.revoke();
+    flash(req, 'Muse access revoked. Disconnect the connector in Muse as well.');
+  } else if (!museWhatsapp.enabled()) {
+    return res.render('crm/muse-key', {
+      page: 'settings', space: 'personal', title: 'Connect Muse', key: museWhatsapp.issueKey(),
+    });
+  } else {
+    flash(req, 'A Muse key already exists. Revoke it before creating another.', 'bad');
+  }
+  res.redirect(303, '/crm/whatsapp#muse');
 });
 
 router.post('/crm/whatsapp/chats/:id', requireSameOrigin, writeLimiter, (req, res) => {

@@ -89,4 +89,17 @@
     </div><% } %>
   </div>
 </section>
+<section class="grid" id="muse">
+  <div class="panel s12">
+    <div class="panel-head"><h2>Muse by Meta</h2><span class="chip"><%= !museEnabled ? 'Off' : paused ? 'Paused' : 'Key active' %></span></div>
+    <p>A key lets Muse search settled messages and verified quotes from all currently approved Personal chats, including future approvals. It excludes Work and your own chat. Muse cannot send messages or edit the Hub.</p>
+    <p class="subline">Pausing capture also pauses access. Meta may keep results in Muse history and memory after you revoke the key.</p>
+    <% if (museEnabled) { %>
+      <details><summary>Connector instructions</summary><%- include('_muse-setup') %></details>
+    <% } %>
+    <form class="wa-hermes-form" method="post" action="/crm/whatsapp/muse/<%= museEnabled ? 'revoke' : 'create' %>">
+      <button class="btn small" type="submit"><%= museEnabled ? 'Revoke Muse key' : 'Create read-only Muse key' %></button>
+    </form>
+  </div>
+</section>
 <%- include('_bottom') %>

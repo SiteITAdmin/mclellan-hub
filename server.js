@@ -18,6 +18,7 @@ const orcaApiRouter = require('./routes/orca-api');
 const homeRouter = require('./routes/home');
 const modelsRouter = require('./routes/models');
 const whatsappCaptureRouter = require('./routes/whatsapp-capture');
+const museWhatsappRouter = require('./routes/muse-whatsapp');
 const krispCaptureRouter = require('./routes/krisp-capture');
 const imessageCaptureRouter = require('./routes/imessage-capture');
 const { processJobs, seedJobs } = require('./lib/jobs');
@@ -64,6 +65,9 @@ app.use((req, res, next) => {
 app.use(express.static(path.join(__dirname, 'public'), { maxAge: isProduction ? '5m' : 0 }));
 app.use(express.json({ limit: '10mb' }));
 app.use((err, req, res, next) => {
+  if (req.path.startsWith('/api/crm/muse/') && err.status >= 400 && err.status < 500) {
+    return res.set('Cache-Control', 'private, no-store').status(err.status).json({ error: 'Invalid request body' });
+  }
   if (KRISP_WEBHOOK_RE.test(req.path) && ['entity.parse.failed', 'entity.too.large'].includes(err.type)) {
     return res.status(err.type === 'entity.too.large' ? 413 : 400).json({ error: err.type === 'entity.too.large' ? 'Payload too large' : 'Invalid JSON' });
   }
@@ -113,6 +117,7 @@ function portfolioHost(req, res, next, user) {
     if (req.path === '/api/crm/health' || req.path.startsWith('/api/crm/agent-runs/')) return orcaApiRouter(req, res, next);
     if (req.path.startsWith('/api/crm/imessage/')) return imessageCaptureRouter(req, res, next);
     if (req.path.startsWith('/api/crm/whatsapp/')) return whatsappCaptureRouter(req, res, next);
+    if (req.path.startsWith('/api/crm/muse/')) return museWhatsappRouter(req, res, next);
   }
   if (req.path.startsWith('/admin')) return adminRouter(req, res, next);
   return portfolioRouter(req, res, next);
