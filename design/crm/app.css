@@ -49,6 +49,13 @@ button { font: inherit; color: inherit; }
 .sidebar {
   position: sticky; top: 0; height: 100vh; display: flex; flex-direction: column;
   padding: 20px 12px 16px; border-right: 1px solid var(--border); background: var(--ground);
+  overflow: hidden;
+}
+.sidebar > .brand, .sidebar > .switch { flex: none; }
+.sidebar > .nav {
+  flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+  scrollbar-width: thin; scrollbar-gutter: stable;
+  padding-right: 4px; margin-right: -4px;
 }
 .brand { display: flex; align-items: center; gap: 10px; padding: 0 8px 18px; font-weight: 600; font-size: 15px; }
 .brand svg { flex: none; }
