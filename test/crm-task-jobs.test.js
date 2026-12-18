@@ -258,7 +258,7 @@ test('lists show a job once with its steps, and the job and task pages render', 
 
   const t = tasks.detail(tasks.get(r.owner.id));
   const taskPage = ejs.render(fs.readFileSync(path.join(views, 'task.ejs'), 'utf8').replace(/<%- include\('_(top|bottom)'\) %>/g, ''),
-    { ...locals, t, error: null, choices: tasks.choices('work'), blocks: [], help: help.forTask(t.id), jobs: jobsLib.openJobs('work'), meetingChoices: [] }, { filename: path.join(views, 'task.ejs') });
+    { ...locals, t, error: null, choices: tasks.choices('work'), blocks: [], help: help.forTask(t.id), jobs: jobsLib.choices('work', t.job_id), meetingChoices: [] }, { filename: path.join(views, 'task.ejs') });
   assert.match(taskPage, new RegExp(`href="/crm/work/jobs/${id}">Stop NCHDs editing the draft rosters</a>`));
 });
 
@@ -276,4 +276,147 @@ test('the shared tick groups by source, then reads tasks before the job', async 
   await atoms.runAtomiseTick({ jobs: q });
   assert.equal(q.sent.length, 1);
   assert.equal(q.sent[0].payload.meta.jobHelp, jobOf(r.list.id).job_id);
+});
+
+function duplicateJobs() {
+  const r = roster();
+  const second = tasks.create('work', { title: 'Send Sarah the notes', sourceId: r.s2.id });
+  jobsLib.groupBySource();
+  const source = jobOf(r.list.id).job_id, target = jobOf(second.id).job_id;
+  const form = () => {
+    const job = jobsLib.forJob(source, 'work');
+    const keep = job.choices.find(j => j.id === target);
+    return { version: job.version, keep: `${keep.id}:${keep.version}`, confirm: 'merge' };
+  };
+  return { r, source, target, form };
+}
+
+test('merge preserves decisions, completion and identity, replaces stale help and locks both groups', () => {
+  const { r, source, target, form } = duplicateJobs();
+  jobsLib.takeOut(r.owner.id, 'douglas');
+  tasks.edit(r.members.id, { status: 'completed' });
+  const done = tasks.get(r.members.id);
+  const step = crm().prepare('INSERT INTO job_steps (id, job_id, text, state, task_id) VALUES (?, ?, ?, ?, ?)');
+  step.run('a', source, 'Accepted', 'accepted', done.id);
+  step.run('d', source, 'Dismissed', 'dismissed', null);
+  step.run('old', source, 'Stale suggestion', 'suggested', null);
+  step.run('old2', target, 'Another stale suggestion', 'suggested', null);
+  const q = queue();
+  for (const id of [source, target]) {
+    for (const t of jobsLib.openMembers(id)) writeHelp(t.id, t.title);
+  }
+  jobsLib.enqueueNext(q);
+  assert.ok(jobsLib.writing());
+  const request = form();
+  jobsLib.merge('work', source, request);
+  assert.equal(jobsLib.survivor(source), target);
+  assert.deepEqual(jobsLib.openJobs('work').map(j => j.id), [target]);
+  assert.throws(() => jobsLib.merge('work', source, request), /changed/);
+  assert.throws(() => jobsLib.addByHand(r.other.id, source), /merged/);
+  assert.equal(jobsLib.writing(), null);
+  assert.equal(help.forTask(r.list.id).writtenAt, null);
+  const merged = jobsLib.forJob(target, 'work');
+  assert.equal(merged.title_by, 'douglas');
+  assert.equal(merged.open.length, 4);
+  assert.ok(merged.open.every(t => t.job_by === 'douglas'));
+  assert.equal(merged.done[0].id, done.id);
+  assert.equal(merged.done[0].completed_at, done.completed_at);
+  assert.equal(merged.done[0].source_id, done.source_id);
+  assert.deepEqual(merged.removed.map(t => t.id), [r.owner.id]);
+  assert.deepEqual(merged.suggested, []);
+  assert.deepEqual(merged.dismissed.map(s => s.id), ['d']);
+  assert.equal(crm().prepare("SELECT task_id FROM job_steps WHERE job_id = ? AND id = 'a'").get(target).task_id, done.id);
+  assert.equal(jobsLib.groupBySource(), 0);
+  assert.equal(jobsLib.fromHelp(r.owner.id, { id: target }), null);
+  assert.equal(jobsLib.fromHelp(r.other.id, { id: source }), null);
+  for (const t of merged.open) writeHelp(t.id, t.title);
+  assert.equal(jobsLib.enqueueNext(q, { t: T + 30 }), true);
+  q.reply({ title: 'Do not rename', goal: 'New goal', outside: ['T1', 'T3'] });
+  assert.deepEqual(jobsLib.collect(q, parse), { written: target });
+  assert.equal(jobsLib.openMembers(target).length, 4);
+  assert.equal(jobsLib.get(target).title, merged.title);
+});
+
+test('rejects stale, same-job, unconfirmed and cross-space operations without partial changes', () => {
+  const { r, source, target, form } = duplicateJobs();
+  const data = form();
+  const move = { from: source, revision: r.list.revision, job: data.keep };
+  const wrong = jobsLib.fromHelp(tasks.create('personal', { title: 'Private' }).id,
+    { id: 'new', title: 'Private', with: [tasks.create('personal', { title: 'Other' }).id] });
+  assert.throws(() => jobsLib.merge('work', source, { ...data, confirm: '' }), /Confirm/);
+  assert.throws(() => jobsLib.merge('work', source, { ...data, keep: source }), /another/);
+  assert.throws(() => jobsLib.merge('work', source, { ...data, keep: wrong }), /same space/);
+  assert.throws(() => jobsLib.changeJob(r.list.id, 'work', { ...move, job: wrong }), /same space/);
+  assert.throws(() => jobsLib.changeJob(r.list.id, 'work', { ...move, job: source }), /another/);
+  assert.throws(() => jobsLib.changeJob(r.list.id, 'work', { ...move, from: '' }), /changed/);
+  assert.throws(() => jobsLib.changeJob(r.list.id, 'work', { ...move, revision: 99 }), /changed/);
+  jobsLib.rename(target, 'A different job');
+  assert.throws(() => jobsLib.merge('work', source, data), /changed/);
+  assert.throws(() => jobsLib.changeJob(r.list.id, 'work', move), /changed/);
+  const fresh = form();
+  tasks.edit(r.visitors.id, { status: 'completed' });
+  assert.throws(() => jobsLib.merge('work', source, fresh), /changed/);
+  assert.equal(tasks.get(r.list.id).revision, r.list.revision);
+  assert.equal(jobsLib.members(source).length, 4);
+  assert.equal(jobsLib.members(target).length, 2);
+});
+
+test('Job and task pages distinguish identical destinations and post guarded moves and merges', async () => {
+  const { r, source, target, form } = duplicateJobs();
+  const express = require('express'), app = express();
+  app.set('views', path.join(__dirname, '../views')); app.set('view engine', 'ejs');
+  app.use(express.urlencoded({ extended: false }));
+  app.use((req, res, next) => { req.portfolioUser = 'douglas'; req.session = { adminUser: 'douglas' }; next(); });
+  app.use(require('../routes/crm'));
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise(resolve => server.once('listening', resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const post = (url, body) => fetch(base + url, { method: 'POST', headers: { origin: base }, body: new URLSearchParams(body), redirect: 'manual' });
+  const src = `/crm/work/jobs/${source}`, dst = `/crm/work/jobs/${target}`, task = `/crm/work/tasks/${r.list.id}`;
+  try {
+    const page = await (await fetch(base + src)).text();
+    assert.match(page, /Job to keep/);
+    assert.match(page, /name="confirm" value="merge" required/);
+    const data = form();
+    for (const html of [page, await (await fetch(base + task)).text()]) {
+      assert.match(html, /Move to another job/);
+      assert.ok(html.includes(`value="${data.keep}">#${target.slice(0, 6)} · Roster Project &gt; Move to Sharepoint · 2 open · Arrange a call`));
+      assert.ok(!html.includes(`<option value="${source}:`));
+    }
+    const move = { from: source, revision: r.list.revision, job: data.keep, back: src };
+    assert.equal((await post(task + '/job', move)).headers.get('location'), src);
+    assert.deepEqual(jobOf(r.list.id), { job_id: target, job_by: 'douglas' });
+    assert.equal(jobsLib.forJob(source, 'work').removed.length, 0);
+    await post(src + '/putback', { task: r.list.id, revision: tasks.get(r.list.id).revision });
+    assert.equal(jobOf(r.list.id).job_id, target);
+    await post(src + '/merge', data);
+    assert.equal(jobsLib.survivor(source), source);
+    assert.equal((await post(src + '/merge', form())).headers.get('location'), dst);
+    assert.equal((await fetch(base + src, { redirect: 'manual' })).headers.get('location'), dst);
+  } finally { await new Promise(resolve => server.close(resolve)); }
+});
+
+test('moving an open task invalidates both readings and keeps the old job from reclaiming it', () => {
+  const { r, source, target, form } = duplicateJobs();
+  const task = tasks.get(r.list.id);
+  writeHelp(task.id, 'Original advice');
+  for (const id of [source, target]) {
+    crm().prepare(`INSERT INTO job_help (job_id, shape_print, evidence_print, status, tried_at, written_at, help)
+      VALUES (?, 'shape', 'evidence', 'done', ?, ?, '{"behind":{"text":"Old advice","refs":[]}}')`).run(id, T, T);
+    crm().prepare("INSERT INTO job_steps (id, job_id, text, state) VALUES (?, ?, 'Old step', 'suggested')").run(id, id);
+  }
+  jobsLib.changeJob(task.id, 'work', { from: source, revision: task.revision, job: form().keep });
+  assert.equal(crm().prepare('SELECT COUNT(*) AS n FROM job_help').get().n, 0);
+  assert.equal(crm().prepare('SELECT COUNT(*) AS n FROM job_steps').get().n, 0);
+  assert.equal(help.forTask(task.id).writtenAt, null);
+  const moved = tasks.get(task.id);
+  assert.equal(moved.source_id, task.source_id);
+  assert.equal(moved.context, task.context);
+  jobsLib.apply(jobsLib.get(target), { outside: [task.id], with: [], missing: [] });
+  assert.equal(jobOf(task.id).job_id, target);
+  jobsLib.changeJob(task.id, 'work', { from: target, revision: moved.revision, job: 'remove' });
+  assert.equal(jobsLib.groupBySource(), 0);
+  assert.equal(jobsLib.fromHelp(task.id, { id: source }), null);
+  assert.equal(jobsLib.fromHelp(task.id, { id: target }), null);
+  assert.equal(jobOf(task.id).job_id, null);
 });

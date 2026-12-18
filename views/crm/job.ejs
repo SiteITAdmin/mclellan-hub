@@ -1,8 +1,8 @@
 <%- include('_top') %>
 <% const cite = l => (l.sources || []).map(s => `<a href="/crm/${space}/sources/${s.id}" title="${String(s.title).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`)}">${s.kind === 'meeting' ? 'Meeting' : s.kind === 'whatsapp' ? 'WhatsApp' : s.kind === 'note' ? 'Note' : s.kind === 'calendar' ? 'Calendar' : 'Email'}, ${fmt(s.occurred_at, 'date')}</a>`).join(''); const h = job.help; %>
-<div class="crumbs"><a href="/crm/<%= space %>/tasks">Tasks</a> / Job</div>
+<div class="crumbs"><a href="/crm/<%= space %>/tasks">Tasks</a> / Job #<%= job.id.slice(0, 6) %></div>
 <div class="title-row"><div><h1><%= job.title %></h1>
-  <p class="subline"><%= space === 'work' ? 'Work' : 'Personal' %> · <%= job.open.length %> open<%= job.done.length ? ` · ${job.done.length} done` : '' %><%= job.made_by === 'source' ? ' · grouped because they came from the same email or meeting' : job.made_by === 'model' ? ' · grouped by the Hub' : '' %></p></div></div>
+  <p class="subline"><%= space === 'work' ? 'Work' : 'Personal' %> · <%= job.open.length %> open<%= job.done.length ? ` · ${job.done.length} done` : '' %><%= job.made_by === 'source' ? ' · first grouped from the same email or meeting' : job.made_by === 'model' ? ' · grouped by the Hub' : '' %></p></div></div>
 
 <section class="grid first"><div class="panel s12 task-help">
   <div class="panel-head"><h2>What this job is for</h2>
@@ -10,7 +10,7 @@
     <% if (job.state === 'done' || job.state === 'failed') { %><form class="end" method="post" action="/crm/<%= space %>/jobs/<%= job.id %>/again"><button class="btn small">Write it again</button></form><% } %>
   </div>
   <% if (job.state === 'failed') { %><div class="task-warning">Couldn't write <%= h ? 'a newer version' : 'this' %>: <%= job.error %>. <%= job.givenUp ? 'It tries again tomorrow.' : 'It tries again within the hour.' %></div><% } %>
-  <% if (!h) { %><% if (job.state !== 'failed') { %><div class="empty"><%= job.state === 'waiting' ? 'The Mac is writing this now.' : job.state === 'queued' ? 'Waiting its turn, usually within a few minutes.' : 'Written once each task in the job has its own help.' %></div><% } %>
+  <% if (!h) { %><% if (job.state !== 'failed') { %><div class="empty"><%= !job.open.length ? 'No open tasks to review.' : job.open.length + job.done.length < 2 ? 'Job help needs at least two tasks.' : job.state === 'waiting' ? 'The Mac is writing this now.' : job.state === 'queued' ? 'Waiting its turn, usually within a few minutes.' : 'Written once each task in the job has its own help.' %></div><% } %>
   <% } else { %>
     <% if (job.goal) { %><p class="help-gist"><%= job.goal %></p><% } %>
     <div class="help-deeper"><h3>What's really going on</h3>
@@ -24,7 +24,7 @@
 <section class="grid">
   <div class="panel s8">
     <div class="panel-head"><h2>Steps</h2><span class="chip"><%= h?.order?.length ? 'In the order the Hub would do them' : 'In the order they arrived' %></span></div>
-    <% if (!job.open.length) { %><div class="empty">Every task in this job is done.</div><% } %>
+    <% if (!job.open.length) { %><div class="empty"><%= job.done.length ? 'Every task in this job is done.' : 'No tasks left in this job.' %></div><% } %>
     <div class="rows">
     <% for (const t of job.open) { %>
       <div class="rowcard task-row">
@@ -32,9 +32,13 @@
         <div class="main"><a class="what" href="/crm/<%= space %>/tasks/<%= t.id %>"><%= t.title %></a>
           <div class="meta"><%= t.job_by === 'douglas' ? 'Added by you' : t.job_by === 'source' ? 'From the same email or meeting' : 'Grouped by the Hub' %></div>
           <%- include('_help-line', { h: t.help, taskId: t.id }) %>
+          <% if (job.choices.length) { %><details class="meeting-peek">
+            <summary>Move task</summary>
+            <%- include('_task-job', { t, destinations: job.choices, back: `/crm/${space}/jobs/${job.id}` }) %>
+          </details><% } %>
         </div>
         <div class="end"><span class="when"><%= t.due || 'No due date' %></span>
-          <form method="post" action="/crm/<%= space %>/jobs/<%= job.id %>/remove"><input type="hidden" name="task" value="<%= t.id %>"><button class="btn text small">Not part of this job</button></form></div>
+          <form method="post" action="/crm/<%= space %>/jobs/<%= job.id %>/remove"><input type="hidden" name="task" value="<%= t.id %>"><input type="hidden" name="revision" value="<%= t.revision %>"><button class="btn text small">Not part of this job</button></form></div>
       </div>
     <% } %>
     </div>
@@ -53,6 +57,23 @@
   </div>
 
   <div class="s4 side-stack">
+    <% if (job.open.length && job.choices.length) { %>
+    <details class="panel">
+      <summary>Merge job</summary>
+      <p>Move all <%= job.open.length %> open and <%= job.done.length %> completed tasks from “<%= job.title %>” (#<%= job.id.slice(0, 6) %>) into the job you keep.</p>
+      <form class="list" method="post" action="/crm/<%= space %>/jobs/<%= job.id %>/merge">
+        <input type="hidden" name="version" value="<%= job.version %>">
+        <div class="field"><label for="keep-job">Job to keep</label>
+          <select class="select" id="keep-job" name="keep" required>
+            <option value="">Choose the job to keep</option>
+            <% for (const j of job.choices) { %><option value="<%= j.id %>:<%= j.version %>"><%= j.label %></option><% } %>
+          </select>
+        </div>
+        <label><input type="checkbox" name="confirm" value="merge" required> Retire this job and keep the selected job’s name. This cannot be undone.</label>
+        <div><button class="btn primary">Confirm merge</button></div>
+      </form>
+    </details>
+    <% } %>
     <div class="panel"><div class="panel-head"><h2>Planned for</h2><a class="end" href="/crm/<%= space %>/calendar">Calendar</a></div>
       <% if (!job.blocks.length) { %><p class="subline"><%= job.open.length ? 'No free time found yet. The calendar is replanned every 5 minutes.' : 'Nothing left to plan.' %></p><% } %>
       <% for (const b of job.blocks) { %><p><%= fmt(b.start_at) %>–<%= fmt(b.end_at, 'time') %><% if (b.late) { %> <span class="cal-tag warn">after it's due</span><% } %><% if (b.pinned) { %> <span class="cal-tag">time chosen by you</span><% } %></p><% } %>
@@ -63,11 +84,11 @@
         <div class="field"><label for="job-title">Job name</label><input class="input" id="job-title" name="title" value="<%= job.title %>" maxlength="200" required></div>
         <div><button class="btn small">Rename</button></div>
       </form>
-      <p class="subline"><%= job.title_by === 'douglas' ? 'You named this job, so the Hub keeps your name.' : 'Named by the Hub. Once you rename it, the Hub keeps your name.' %></p>
+      <p class="subline"><%= job.title_by === 'douglas' ? 'The Hub will keep the name you chose.' : 'Named by the Hub. Once you rename it, the Hub keeps your name.' %></p>
     </div>
     <% if (job.removed.length) { %><div class="panel"><div class="panel-head"><h2>Taken out</h2></div>
       <% for (const r of job.removed) { %><p><a href="/crm/<%= space %>/tasks/<%= r.id %>"><%= r.title %></a><small class="task-via"><%= r.removed_by === 'douglas' ? 'By you' : 'By the Hub: it only shared an email or meeting' %></small></p>
-        <form method="post" action="/crm/<%= space %>/jobs/<%= job.id %>/putback"><input type="hidden" name="task" value="<%= r.id %>"><button class="btn small">Put back</button></form><% } %>
+        <form method="post" action="/crm/<%= space %>/jobs/<%= job.id %>/putback"><input type="hidden" name="task" value="<%= r.id %>"><input type="hidden" name="revision" value="<%= r.revision %>"><button class="btn small">Put back</button></form><% } %>
     </div><% } %>
     <div class="panel"><div class="panel-head"><h2>Google Tasks</h2></div>
       <% if (job.sync_error) { %><p class="flash bad"><%= job.sync_error %></p><% } %>

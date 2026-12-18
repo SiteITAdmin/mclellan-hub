@@ -628,3 +628,73 @@ test('job moves to a project list with its subtasks, meeting waits appear in ric
   assert.equal(tasks.get(promised.id).space, 'work');
   assert.match(tasks.get(promised.id).sync_error, /tied to a work promise/);
 });
+
+function syncedPair(title) {
+  const jobs = require('../lib/crm/task-jobs');
+  const first = tasks.create('work', { title: title + ' one' });
+  const second = tasks.create('work', { title: title + ' two' });
+  const id = jobs.fromHelp(first.id, { id: 'new', title: 'Same name', with: [second.id] });
+  return { id, first, second };
+}
+
+test('merging synced parents preserves completed and late Google children and retries failed moves before deletion', async () => {
+  const jobs = require('../lib/crm/task-jobs');
+  const old = syncedPair('Old'), keep = syncedPair('Kept');
+  await run();
+  const retired = jobs.get(old.id).google_id, parent = jobs.get(keep.id).google_id;
+  const remote = t => api.rows.work.find(r => r.id === tasks.get(t.id).google_id);
+  const a = remote(old.first), b = remote(old.second);
+  tasks.edit(old.second.id, { status: 'completed' });
+  await run();
+  const job = jobs.forJob(old.id, 'work');
+  jobs.merge('work', old.id, { version: job.version, keep: `${keep.id}:${job.choices[0].version}`, confirm: 'merge' });
+  const late = api.add('work', { title: 'Late Google child', parent: retired });
+  const move = api.tasks.move;
+  api.tasks.move = p => { if (p.task === a.id) throw new Error('Try later'); return move(p); };
+  await assert.rejects(run(), /Try later/);
+  assert.equal(jobs.get(old.id).google_id, retired);
+  assert.equal(a.parent, retired);
+  assert.equal(b.status, 'completed');
+  assert.equal(b.parent, undefined);
+  assert.ok(!b.deleted);
+  assert.equal(late.parent, parent);
+  assert.equal(tasks.list('work').find(t => t.google_id === late.id).job_id, keep.id);
+  api.tasks.move = move;
+  await run();
+  assert.equal(jobs.get(old.id).google_id, null);
+  assert.equal(api.rows.work.find(t => t.id === retired).deleted, true);
+  assert.equal(a.parent, parent);
+  assert.ok(!a.deleted);
+  assert.equal(tasks.get(old.first.id).google_id, a.id);
+  assert.ok(a.notes.includes('/jobs/' + keep.id));
+  assert.ok(b.notes.includes('/jobs/' + keep.id));
+  api.calls.length = 0;
+  await run();
+  assert.equal(api.calls.length, 0);
+  assert.equal(jobs.openJobs('work').length, 1);
+});
+
+test('moving out of a two-step Job promotes the remaining child safely and a move back can recreate the parent', async () => {
+  const jobs = require('../lib/crm/task-jobs');
+  const old = syncedPair('Old'), keep = syncedPair('Kept');
+  await run();
+  const retired = jobs.get(old.id).google_id, parent = jobs.get(keep.id).google_id;
+  const move = (from, to) => {
+    const option = jobs.choices('work', from).find(j => j.id === to);
+    jobs.changeJob(old.first.id, 'work', { from, job: `${to}:${option.version}`, revision: tasks.get(old.first.id).revision });
+  };
+  move(old.id, keep.id);
+  await run();
+  assert.equal(jobs.get(old.id).google_id, null);
+  assert.equal(JSON.parse(tasks.get(old.first.id).remote_json).parent, parent);
+  assert.equal(JSON.parse(tasks.get(old.second.id).remote_json).parent, undefined);
+  move(keep.id, old.id);
+  await run();
+  const replacement = jobs.get(old.id).google_id;
+  assert.ok(replacement && replacement !== retired);
+  assert.equal(JSON.parse(tasks.get(old.first.id).remote_json).parent, replacement);
+  assert.equal(JSON.parse(tasks.get(old.second.id).remote_json).parent, replacement);
+  await run();
+  assert.equal(jobs.get(old.id).google_id, replacement);
+  assert.equal(tasks.list('work').length, 4);
+});

@@ -45,12 +45,15 @@
       <a href="/crm/<%= space %>/sources/<%= t.source_id %>">View captured task</a>
     </div>
     <% if (t.status === 'needsAction') { %><div class="panel"><div class="panel-head"><h2>Job</h2></div>
-      <% if (t.job) { %><p><a href="/crm/<%= space %>/jobs/<%= t.job.id %>"><%= t.job.title %></a><small class="task-via"><%= t.job.open %> open<%= t.job.done ? ` · ${t.job.done} done` : '' %> · <%= t.job_by === 'douglas' ? 'added by you' : t.job_by === 'source' ? 'from the same email or meeting' : 'grouped by the Hub' %></small></p>
-        <form method="post" action="/crm/<%= space %>/tasks/<%= t.id %>/job"><input type="hidden" name="job" value=""><button class="btn small">Not part of this job</button></form>
-      <% } else if (jobs.length) { %><form method="post" action="/crm/<%= space %>/tasks/<%= t.id %>/job" class="list">
-        <div class="field"><label for="task-job">Part of a bigger piece of work?</label><select class="select" id="task-job" name="job" required><option value="">Choose a job</option><% for (const j of jobs) { %><option value="<%= j.id %>"><%= j.title %></option><% } %></select></div>
-        <div><button class="btn small">Add to the job</button></div></form>
-      <% } else { %><p class="subline">Not part of a job. The Hub groups tasks that serve one goal.</p><% } %>
+      <% if (t.job) { %><p><a href="/crm/<%= space %>/jobs/<%= t.job.id %>"><%= t.job.title %></a><small class="task-via">#<%= t.job.id.slice(0, 6) %> · <%= t.job.open %> open<%= t.job.done ? ` · ${t.job.done} done` : '' %> · <%= t.job_by === 'douglas' ? 'added by you' : t.job_by === 'source' ? 'from the same email or meeting' : 'grouped by the Hub' %></small></p>
+        <form method="post" action="/crm/<%= space %>/tasks/<%= t.id %>/job">
+          <input type="hidden" name="from" value="<%= t.job.id %>"><input type="hidden" name="revision" value="<%= t.revision %>">
+          <input type="hidden" name="job" value="remove"><button class="btn small">Not part of this job</button>
+        </form>
+      <% } %>
+      <% if (jobs.length) { %>
+        <%- include('_task-job', { t, destinations: jobs, back: `/crm/${space}/tasks/${t.id}` }) %>
+      <% } else if (!t.job) { %><p class="subline">Not part of a job. The Hub groups tasks that serve one goal.</p><% } %>
     </div><% } %>
     <% if (t.status === 'needsAction') { %><div class="panel" id="meeting"><div class="panel-head"><h2>Waiting for a meeting?</h2></div>
       <%- include('_task-meeting', { t, meetingChoices, back: `/crm/${space}/tasks/${t.id}#meeting` }) %>

@@ -635,7 +635,7 @@ function taskForm(req, res, t, error = null) {
     choices: tasks.choices(req.params.space),
     blocks: t.id ? calendar.blocksFor(t.id) : [],
     help: t.id ? require('../lib/crm/task-help').forTask(t.id) : null,
-    jobs: t.id ? taskJobs.openJobs(req.params.space) : [],
+    jobs: t.status === 'needsAction' ? taskJobs.choices(req.params.space, t.job_id) : [],
     agentRuns: t.id ? agentRuns.listForTarget(req.params.space, 'task', t.id) : [],
     agentWorkbenchReady: agentRuns.configured(),
     title: t.id ? t.title : 'Add a task',
@@ -778,10 +778,11 @@ router.post('/crm/:space/tasks/:id/:action', spaceParam, requireSameOrigin, writ
       return res.redirect(safeRedirect(req.body.back, `/crm/${t.space}/`, `/crm/${t.space}/tasks/${t.id}`));
     }
     else if (req.params.action === 'job') {
-      if (req.body.job) { taskJobs.addByHand(t.id, String(req.body.job)); flash(req, 'Added to the job.'); }
-      else if (taskJobs.takeOut(t.id, 'douglas')) flash(req, "Taken out of the job. The Hub won't put it back.");
+      const { from, revision, job } = req.body;
+      const target = taskJobs.changeJob(t.id, t.space, { from, revision, job });
+      flash(req, target ? `${from ? 'Moved' : 'Added'} to “${target.title}” (#${target.id.slice(0, 6)}).` : "Taken out of the job. The Hub won't put it back.");
       replanned();
-      return res.redirect(`/crm/${t.space}/tasks/${t.id}`);
+      return res.redirect(safeRedirect(req.body.back, `/crm/${t.space}/`, `/crm/${t.space}/tasks/${t.id}`));
     }
     else if (req.params.action === 'help') {
       require('../lib/crm/task-help').again(t.id);
@@ -812,8 +813,9 @@ router.post('/crm/:space/tasks/:id/:action', spaceParam, requireSameOrigin, writ
 // ── Jobs ───────────────────────────────────────────────────────────────────
 
 router.get('/crm/:space/jobs/:id', spaceParam, (req, res) => {
-  const job = taskJobs.forJob(req.params.id, req.params.space);
+  const job = taskJobs.forJob(taskJobs.survivor(req.params.id), req.params.space);
   if (!job) return res.status(404).send('Not found');
+  if (job.id !== req.params.id) return res.redirect(`/crm/${job.space}/jobs/${job.id}`);
   const agentRuns = require('../lib/crm/agent-runs');
   res.render('crm/job', {
     page: 'tasks',
@@ -828,7 +830,10 @@ router.post('/crm/:space/jobs/:id/:action', spaceParam, requireSameOrigin, write
   const { space, id, action } = req.params;
   const job = taskJobs.get(id);
   if (!job || job.space !== space) return res.status(404).send('Not found');
-  const member = taskId => { const t = tasks.get(String(taskId || '')); if (!t || t.space !== space) throw new Error('Task not found'); return t; };
+  if (taskJobs.survivor(id) !== id) {
+    flash(req, 'That job was merged. Please check the surviving job.', 'bad');
+    return res.redirect(`/crm/${space}/jobs/${id}`);
+  }
   const step = () => { const s = crm().prepare('SELECT * FROM job_steps WHERE id = ? AND job_id = ?').get(String(req.body.step || ''), id); if (!s) throw new Error('That suggestion has gone'); return s; };
   try {
     if (action === 'rename') { taskJobs.rename(id, req.body.title); flash(req, 'Renamed. The Hub keeps your name.'); }
@@ -838,8 +843,20 @@ router.post('/crm/:space/jobs/:id/:action', spaceParam, requireSameOrigin, write
       flash(req, 'Handed to the Orca workbench bot. Its draft will appear below once ready.');
       return res.redirect(`/crm/${space}/jobs/${id}#agent-runs`);
     }
-    else if (action === 'remove') { const t = member(req.body.task); if (t.job_id !== id) throw new Error('That task is not in this job'); taskJobs.takeOut(t.id, 'douglas'); replanned(); flash(req, "Taken out of the job. The Hub won't put it back."); }
-    else if (action === 'putback') { taskJobs.addByHand(member(req.body.task).id, id); replanned(); flash(req, 'Back in the job.'); }
+    else if (action === 'merge') {
+      const target = taskJobs.merge(space, id, req.body);
+      replanned();
+      flash(req, `Merged into “${target.title}” (#${target.id.slice(0, 6)}). All open and completed tasks are here.`);
+      return res.redirect(`/crm/${space}/jobs/${target.id}`);
+    }
+    else if (action === 'remove' || action === 'putback') {
+      const putBack = action === 'putback';
+      taskJobs.changeJob(String(req.body.task || ''), space, {
+        revision: req.body.revision, from: putBack ? '' : id, job: putBack ? id : 'remove', putBack,
+      });
+      replanned();
+      flash(req, putBack ? 'Back in the job.' : "Taken out of the job. The Hub won't put it back.");
+    }
     else if (action === 'accept') { const t = taskJobs.accept(step().id); replanned(); flash(req, `Added as a task: ${t.title}. It reaches Google at the next sync.`); }
     else if (action === 'dismiss') { taskJobs.dismiss(step().id); flash(req, "Noted. The Hub won't suggest it again."); }
     else return res.status(404).send('Not found');

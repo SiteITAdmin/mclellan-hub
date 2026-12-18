@@ -1,0 +1,13 @@
+<form method="post" action="/crm/<%= space %>/tasks/<%= t.id %>/job" class="list">
+  <input type="hidden" name="from" value="<%= t.job_id || '' %>">
+  <input type="hidden" name="revision" value="<%= t.revision %>">
+  <input type="hidden" name="back" value="<%= back %>">
+  <div class="field">
+    <label for="job-<%= t.id %>"><%= t.job_id ? 'Move to another job' : 'Part of a bigger piece of work?' %></label>
+    <select class="select" id="job-<%= t.id %>" name="job" required>
+      <option value="">Choose a job</option>
+      <% for (const j of destinations) { %><option value="<%= j.id %>:<%= j.version %>"><%= j.label %></option><% } %>
+    </select>
+  </div>
+  <div><button class="btn small"><%= t.job_id ? 'Move task' : 'Add to the job' %></button></div>
+</form>
