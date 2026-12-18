@@ -243,6 +243,21 @@ test('task context derives from current task evidence, belongs to one space, and
   assert.throws(() => tasks.edit(t.id, { title: 'Stale browser', revision: 0 }), /Reload/);
 });
 
+test('Current and Starting later split open tasks at Dublin midnight, even within a Job', t => {
+  t.mock.method(Date, 'now', () => Date.parse('2026-06-10T23:15:00Z')); // 11 June in Dublin
+  const create = (title, start_date) => tasks.create('work', { title, start_date });
+  create('Anytime');
+  create('Yesterday', '2026-06-10');
+  const today = create('Today', '2026-06-11');
+  const later = create('Tomorrow', '2026-06-12');
+  const job = require('../lib/crm/task-jobs').fromHelp(today.id, { id: 'new', title: 'Workshop', with: [later.id] });
+  assert.ok(job);
+  const titles = filter => tasks.list('work', { filter }).map(task => task.title).sort();
+  assert.deepEqual(titles(), ['Anytime', 'Today', 'Tomorrow', 'Yesterday']);
+  assert.deepEqual(titles('current'), ['Anytime', 'Today', 'Yesterday']);
+  assert.deepEqual(titles('deferred'), ['Tomorrow']);
+});
+
 test('task screens and forms render, enforce space/auth/origin, escape text and preserve rejected input', async () => {
   const express = require('express'); const app = express();
   app.set('views', path.join(__dirname, '../views')); app.set('view engine', 'ejs'); app.use(express.urlencoded({ extended: false }));
@@ -272,6 +287,16 @@ test('task screens and forms render, enforce space/auth/origin, escape text and 
     assert.equal(tasks.get(id).start_date, start);
     assert.match(await (await fetch(base + taskPage)).text(), new RegExp(`name="start_date" value="${start}"`));
     assert.match(await (await fetch(base + '/crm/work/tasks?filter=deferred')).text(), /Wait for the workshop/);
+    tasks.create('work', { title: 'Prepare workshop slides' });
+    const open = await (await fetch(base + '/crm/work/tasks?q=workshop')).text();
+    assert.match(open, /aria-current="page">Open<\/a>/);
+    assert.match(open, /Wait for the workshop/);
+    assert.match(open, /href="\/crm\/work\/tasks\?filter=current&amp;q=workshop"\s*>Current<\/a>/);
+    const current = await (await fetch(base + '/crm/work/tasks?filter=current&q=workshop')).text();
+    assert.match(current, /aria-current="page">Current<\/a>/);
+    assert.match(current, /name="filter" value="current"/);
+    assert.match(current, /Prepare workshop slides/);
+    assert.doesNotMatch(current, /Wait for the workshop/);
     const taskRow = new RegExp(`class="what" href="${taskPage}"`);
     assert.doesNotMatch(await (await fetch(base + '/crm/work')).text(), taskRow);
     assert.match(await (await fetch(base + '/crm/work/tasks/review')).text(), /Clear start date/);
