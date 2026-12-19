@@ -420,3 +420,105 @@ test('moving an open task invalidates both readings and keeps the old job from r
   assert.equal(jobsLib.fromHelp(task.id, { id: target }), null);
   assert.equal(jobOf(task.id).job_id, null);
 });
+
+test('jobs and tasks clear overlapping untasked promises from Quick triage, and reopening keeps them open', () => {
+  const promises = require('../lib/crm/promises');
+  const inbox = require('../lib/crm/inbox');
+
+  const s1 = sources.admitSource({
+    space: 'work', kind: 'email', origin: 'outlook', externalId: 'ai-1',
+    title: 'Copilot & AI Tools - Data Considerations', direction: 'in', occurredAt: T - 7200,
+    text: 'What data can Finance safely use? Are there concerns with uploading Patient IDs or Employee numbers?',
+  }).source;
+  const s2 = sources.admitSource({
+    space: 'work', kind: 'email', origin: 'outlook', externalId: 'ai-2',
+    title: 'RE: Copilot & AI Tools - Data Considerations', direction: 'in', occurredAt: T - 3600,
+    text: 'I would like Kealan and Douglas to discuss this and come back with an answer.',
+  }).source;
+  const s3 = sources.admitSource({
+    space: 'work', kind: 'email', origin: 'outlook', externalId: 'ai-3',
+    title: 'Fw: Copilot & AI Tools - Data Considerations', direction: 'out', occurredAt: T - 1800,
+    text: 'I can provide Finance with practical Copilot training and guidance.',
+  }).source;
+  const unrelated = sources.admitSource({
+    space: 'work', kind: 'email', origin: 'outlook', externalId: 'pbi-1',
+    title: 'installing a microsoft module', direction: 'in', occurredAt: T - 900,
+    text: 'Can you confirm whether installing MicrosoftPowerBIMgmt is okay?',
+  }).source;
+
+  atoms.applyAtoms(s1.id, [
+    { statement: 'Heather asked what data Finance can safely input into AI tools.', kind: 'promise', quote: 'What data can Finance safely use?', confidence: 'high', promise: { direction: 'mine', who: 'Heather', action: 'clarify safe data inputs', certainty: 'unsure', is_request: false } },
+    { statement: 'Heather asked whether uploading Patient IDs raises concerns.', kind: 'promise', quote: 'Are there concerns with uploading Patient IDs', confidence: 'high', promise: { direction: 'mine', who: 'Heather', action: 'assess concerns about uploading patient IDs', certainty: 'unsure', is_request: false } },
+    { statement: 'Heather asked whether uploading Employee numbers raises concerns.', kind: 'promise', quote: 'uploading Patient IDs or Employee numbers?', confidence: 'high', promise: { direction: 'mine', who: 'Heather', action: 'assess concerns about uploading employee numbers', certainty: 'unsure', is_request: false } },
+  ]);
+  atoms.applyAtoms(s2.id, [
+    { statement: 'Rob asked Douglas and Kealan to discuss data considerations and answer.', kind: 'promise', quote: 'I would like Kealan and Douglas to discuss this and come back with an answer.', confidence: 'high', promise: { direction: 'mine', who: 'Rob', action: 'discuss the data considerations with Kealan', certainty: 'unsure', is_request: false } },
+  ]);
+  atoms.applyAtoms(s3.id, [
+    { statement: 'Douglas offered to provide Finance with Copilot training.', kind: 'promise', quote: 'I can provide Finance with practical Copilot training and guidance.', confidence: 'high', promise: { direction: 'mine', who: 'Finance', action: 'provide Finance with Copilot training', certainty: 'unsure', is_request: false } },
+  ]);
+  atoms.applyAtoms(unrelated.id, [
+    { statement: 'Therese asked whether installing MicrosoftPowerBIMgmt is okay.', kind: 'promise', quote: 'Can you confirm whether installing MicrosoftPowerBIMgmt is okay?', confidence: 'high', promise: { direction: 'mine', who: 'Therese', action: 'Confirm whether installing MicrosoftPowerBIMgmt is okay', certainty: 'unsure', is_request: false } },
+  ]);
+
+  const byAction = action => crm().prepare('SELECT atom_id FROM promises WHERE action = ?').get(action).atom_id;
+  const t1 = promises.makeTask(byAction('clarify safe data inputs'));
+  const t2 = promises.makeTask(byAction('assess concerns about uploading patient IDs'));
+  assert.equal(jobsLib.groupBySource(T), 2);
+  const jobId = jobOf(t1.id).job_id;
+  writeHelp(t1.id, 'Clarify safe data inputs');
+  writeHelp(t2.id, 'Assess patient IDs');
+
+  // Job packet sees all 3 thread emails and the remaining untasked promises.
+  const q = queue();
+  assert.equal(jobsLib.enqueueNext(q, { t: T }), true);
+  const prompt = q.sent[0].payload.userPrompt;
+  assert.match(prompt, /RE: Copilot & AI Tools - Data Considerations/);
+  assert.match(prompt, /Fw: Copilot & AI Tools - Data Considerations/);
+  const keyFor = phrase => prompt.match(new RegExp(`\\[(P\\d+)\\][^\\n]*${phrase}`))[1];
+  const pEmp = keyFor('employee numbers');
+  const pKealan = keyFor('Kealan');
+  const pTrain = keyFor('Copilot training');
+  assert.ok(keyFor('MicrosoftPowerBIMgmt'));
+
+  q.reply({
+    title: 'Give Finance clear AI data rules',
+    goal: 'Heather has one agreed answer covering Copilot, patient IDs, employee numbers and training.',
+    recommend: 'Agree the joint reply with Kealan and send one answer to Heather.',
+    order: ['T1', 'T2'],
+    covers: [pEmp, pKealan, pTrain],
+  });
+  assert.deepEqual(jobsLib.collect(q, parse, T + 2), { written: jobId });
+
+  // Only the unrelated PowerBI promise remains in Quick triage.
+  const remaining = inbox.summary(T + 3).triage.unsurePromises;
+  assert.deepEqual(remaining.map(p => p.action), ['Confirm whether installing MicrosoftPowerBIMgmt is okay']);
+  const closed = promises.closed('work');
+  assert.equal(closed.filter(c => c.why === 'Covered by job: Give Finance clear AI data rules').length, 3);
+
+  // Reopening a covered promise returns it to Quick triage and stops the same job re-dismissing it.
+  const trainId = byAction('provide Finance with Copilot training');
+  promises.reopen(trainId);
+  assert.equal(inbox.summary(T + 4).triage.unsurePromises.some(p => p.atom_id === trainId), true);
+  assert.doesNotMatch(jobsLib.packet(jobsLib.get(jobId)).userPrompt, /\[P\d+\][^\n]*Copilot training/);
+  assert.equal(promises.coverMany([trainId], `job:${jobId}`, 'work', T + 5), 0);
+
+  // Standalone task_help can also clear an overlapping duplicate promise.
+  const dup = sources.admitSource({
+    space: 'work', kind: 'email', origin: 'outlook', externalId: 'pbi-2',
+    title: 'RE: installing a microsoft module', direction: 'in', occurredAt: T - 600,
+    text: 'Just checking again if installing MicrosoftPowerBIMgmt is okay.',
+  }).source;
+  atoms.applyAtoms(dup.id, [
+    { statement: 'Therese checked again whether installing MicrosoftPowerBIMgmt is okay.', kind: 'promise', quote: 'Just checking again if installing MicrosoftPowerBIMgmt is okay.', confidence: 'high', promise: { direction: 'mine', who: 'Therese', action: 'confirm MicrosoftPowerBIMgmt install', certainty: 'unsure', is_request: false } },
+  ]);
+  const pbiTask = promises.makeTask(byAction('Confirm whether installing MicrosoftPowerBIMgmt is okay'));
+  const tq = queue();
+  assert.equal(help.enqueueNext(tq, { t: T + 6 }), true);
+  const tPrompt = tq.sent[0].payload.userPrompt;
+  const pDup = tPrompt.match(/\[(P\d+)\][^\n]*confirm MicrosoftPowerBIMgmt install/)[1];
+  tq.reply({ gist: 'Confirm whether MicrosoftPowerBIMgmt can be installed.', covers: [pDup], steps: [{ text: 'Reply to Therese' }] });
+  assert.deepEqual(help.collect(tq, parse, T + 7), { written: pbiTask.id });
+  assert.equal(promises.get(byAction('confirm MicrosoftPowerBIMgmt install')).closed_by, `task:${pbiTask.id}`);
+  assert.equal(promises.closed('work').some(c => c.why.startsWith('Covered by task:')), true);
+});
