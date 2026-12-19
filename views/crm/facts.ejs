@@ -12,9 +12,10 @@
   <% for (const a of list) { %><%- include('_atom', { a, selectForm: 'bulk', back: pageBack }) %><% } %>
   <% if (list.length) { %><%- include('_bulk', { formId: 'bulk', back: pageBack, choices: projectChoices, canDelete: true }) %><% } %>
   <% if (list.length && !projectChoices.length) { %><p class="subline">Add a project on the Projects page to file these.</p><% } %>
+  <% const perPage = locals.pageSize || 500; %>
   <div class="form-row" style="margin-top:16px">
     <% if (pageNo > 0) { %><a class="btn small" href="/crm/<%= space %>/facts?page=<%= pageNo - 1 %>">Newer</a><% } %>
-    <% if ((pageNo + 1) * 50 < total) { %><a class="btn small" href="/crm/<%= space %>/facts?page=<%= pageNo + 1 %>">Older</a><% } %>
+    <% if ((pageNo + 1) * perPage < total) { %><a class="btn small" href="/crm/<%= space %>/facts?page=<%= pageNo + 1 %>">Older (<%= total - (pageNo + 1) * perPage %> more)</a><% } %>
   </div>
 </div></section>
 <%- include('_bottom') %>

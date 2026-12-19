@@ -110,7 +110,7 @@
   <div class="inbox-group">
     <div class="panel-head"><h3>Who is this?</h3><span class="chip"><%= s.triage.reviewItems.length %> waiting</span><a class="end" href="/crm/review">Open full queue</a></div>
     <div class="rows">
-      <% for (const it of s.triage.reviewItems.slice(0, 8)) { const p = it.payload; %>
+      <% for (const it of s.triage.reviewItems) { const p = it.payload; %>
       <div class="rowcard" data-async-row>
         <span class="kind-icon" aria-hidden="true"><%- icon.review %></span>
         <div class="main">
@@ -137,7 +137,7 @@
   <div class="inbox-group">
     <div class="panel-head"><h3>WhatsApp chats waiting approval</h3><span class="chip"><%= s.triage.whatsappChats.length %></span><a class="end" href="/crm/whatsapp">Open WhatsApp</a></div>
     <div class="rows">
-      <% for (const c of s.triage.whatsappChats.slice(0, 6)) { %>
+      <% for (const c of s.triage.whatsappChats) { %>
       <a class="rowcard" href="/crm/whatsapp">
         <span class="kind-icon" aria-hidden="true"><%- icon.whatsapp %></span>
         <div class="main"><div class="what"><%= c.is_self ? 'You (notes to yourself)' : (c.name || c.peer_phone || 'Unnamed chat') %></div><div class="meta"><%= c.seen_count %> message<%= c.seen_count === 1 ? '' : 's' %> seen · choose space to approve</div></div>
@@ -152,10 +152,15 @@
   <div class="inbox-group">
     <div class="panel-head"><h3>Promises without a task yet</h3><span class="chip"><%= s.triage.unsurePromises.length %></span></div>
     <div class="promise-list">
-      <% for (const p of s.triage.unsurePromises.slice(0, 6)) { %>
+      <% for (const p of s.triage.unsurePromises) { %>
       <div class="promise" data-async-row>
         <div class="what"><span class="pill space-<%= p.space %>"><%= spaceName(p.space) %></span> <%= p.action %></div>
         <% if (p.quote) { %><div class="quote">“<%= p.quote %>”</div><% } %>
+        <div class="meta">
+          <% if (p.who) { %><span>To <% if (p.person_id) { %><a href="/crm/<%= p.space %>/people/<%= p.person_id %>"><%= p.person_name %></a><% } else { %><%= p.who %><% } %></span><% } %>
+          <span><%= p.due ? `Due ${p.due_label}` : (p.days === 0 ? 'Said today' : `Said ${p.days} ${p.days === 1 ? 'day' : 'days'} ago`) %></span>
+          <% if (p.source_id) { %><a href="/crm/<%= p.space %>/sources/<%= p.source_id %>" title="<%= p.source_title %>"><%= p.source_kind === 'note' ? 'The note' : p.source_kind === 'whatsapp' ? 'The WhatsApp chat' : p.source_kind === 'meeting' ? 'The meeting' : 'The email' %></a><% } %>
+        </div>
         <div class="acts">
           <form method="post" action="/crm/<%= p.space %>/promises/<%= p.atom_id %>/task" data-async="remove"><input type="hidden" name="back" value="/crm/inbox"><button class="btn small primary">Create task</button></form>
           <form method="post" action="/crm/<%= p.space %>/promises/<%= p.atom_id %>/kept" data-async="remove"><input type="hidden" name="back" value="/crm/inbox"><button class="btn small">Done</button></form>

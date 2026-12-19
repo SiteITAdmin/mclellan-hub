@@ -90,6 +90,16 @@
       if ((mode === 'remove' || mode === 'toggle-task') && row) {
         dismissing = true;
         row.classList.add('is-dismissing');
+        const decChip = el => {
+          if (!el) return;
+          el.textContent = el.textContent.replace(/\b(\d+)\b/, (_, n) => String(Math.max(0, Number(n) - 1)));
+        };
+        if (mode === 'remove' && typeof row.closest === 'function') {
+          const group = row.closest('.inbox-group');
+          if (group) decChip(group.querySelector(':scope > .panel-head .chip'));
+          const panel = row.closest('.panel');
+          if (panel) decChip(panel.querySelector(':scope > .panel-head .chip'));
+        }
         setTimeout(() => row.remove(), 180);
       } else if (mode === 'reload') {
         window.location.reload();

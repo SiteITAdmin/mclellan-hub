@@ -262,3 +262,49 @@ test('suggestProjects hints from same source, same email thread, and related fil
     assert.equal(auto.headers.get('location'), '/crm/work/facts');
   } finally { await new Promise(resolve => server.close(resolve)); }
 });
+
+test('Inbox and unfiled Facts list every item to triage without hiding the rest behind small slices', async () => {
+  const now = db.now();
+  // Create 10 untasked unsure promises and 10 review items (above the old 6 and 8 slices).
+  for (let i = 1; i <= 10; i++) {
+    const src = sources.admitSource({
+      space: 'personal', kind: 'whatsapp', origin: 'whatsapp', externalId: `triage-p-${i}`,
+      title: `Chat ${i}`, occurredAt: now - i * 3600, direction: 'in',
+      text: `Please handle triage promise number ${i} soon.`,
+    }).source;
+    atoms.applyAtoms(src.id, [{
+      statement: `Someone asked Douglas to handle triage promise number ${i}.`,
+      kind: 'promise', quote: `Please handle triage promise number ${i} soon.`, confidence: 'high',
+      promise: { direction: 'mine', who: `Person ${i}`, action: `handle triage promise item ${i}`, certainty: 'unsure', is_request: false },
+    }]);
+    sources.proposePerson({ kind: 'email', value: `stranger${i}@example.com`, name: `Stranger ${i}`, space: 'personal', reason: 'They emailed you' });
+  }
+  // Create 60 unfiled facts (above the old 50-per-page cap).
+  const bulkSrc = sources.admitSource({ space: 'work', kind: 'note', origin: 'note', externalId: 'bulk-facts', title: 'Bulk notes', occurredAt: now - 60, text: Array.from({ length: 60 }, (_, i) => `Unfiled fact marker ${i + 1} recorded here.`).join('\n') }).source;
+  for (let i = 1; i <= 60; i++) {
+    atoms.applyAtoms(bulkSrc.id, [{ statement: `Unfiled fact marker ${i} recorded here.`, kind: 'fact', quote: `Unfiled fact marker ${i} recorded here.`, confidence: 'high' }]);
+  }
+
+  const app = require('express')();
+  app.set('view engine', 'ejs'); app.set('views', path.join(__dirname, '..', 'views'));
+  app.use(require('express').urlencoded({ extended: true }));
+  app.use((req, res, next) => { req.portfolioUser = 'douglas'; req.session = { adminUser: 'douglas' }; next(); });
+  app.use(require('../routes/crm'));
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise(resolve => server.once('listening', resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const inboxHtml = await (await fetch(`${base}/crm/inbox`)).text();
+    for (let i = 1; i <= 10; i++) {
+      assert.match(inboxHtml, new RegExp(`handle triage promise item ${i}`), `promise ${i} visible`);
+      assert.match(inboxHtml, new RegExp(`Stranger ${i}`), `review item ${i} visible`);
+    }
+    assert.match(inboxHtml, /Said today|Said \d+ days? ago/, 'promise age shown on Inbox');
+    assert.match(inboxHtml, /The WhatsApp chat/, 'source link shown on Inbox promise');
+
+    const factsHtml = await (await fetch(`${base}/crm/work/facts`)).text();
+    assert.match(factsHtml, /Unfiled fact marker 1 recorded here\./);
+    assert.match(factsHtml, /Unfiled fact marker 60 recorded here\./);
+    assert.doesNotMatch(factsHtml, />Older</);
+  } finally { await new Promise(resolve => server.close(resolve)); }
+});

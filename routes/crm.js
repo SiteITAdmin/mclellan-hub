@@ -1055,11 +1055,12 @@ router.get('/crm/:space/facts', spaceParam, (req, res) => {
   const space = req.params.space;
   const facts = require('../lib/crm/facts');
   const check = require('../lib/crm/project-check');
+  const pageSize = 500;
   const page = Math.max(0, Number(req.query.page) || 0);
-  const { total, rows } = facts.unfiled(space, { limit: 50, offset: page * 50 });
+  const { total, rows } = facts.unfiled(space, { limit: pageSize, offset: page * pageSize });
   const hints = facts.suggestProjects(space, rows);
   const list = views.withDetail(rows).map(a => ({ ...a, suggestedProject: hints.get(a.id) || null }));
-  res.render('crm/facts', { page: 'projects', title: 'Facts not in a project', total, list, pageNo: page,
+  res.render('crm/facts', { page: 'projects', title: 'Facts not in a project', total, list, pageNo: page, pageSize,
     unfiledCheck: check.unfiledStatus(space),
     projectChoices: crm().prepare('SELECT id, name FROM projects WHERE space = ? ORDER BY name COLLATE NOCASE').all(space) });
 });
