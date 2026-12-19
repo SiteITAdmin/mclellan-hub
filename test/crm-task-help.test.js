@@ -185,3 +185,114 @@ test('task screens render with help, and "Write it again" queues a rewrite', asy
     assert.match(await page(`/crm/work/tasks/${f.t.id}`), /being rewritten/);
   } finally { server.close(); }
 });
+
+test('stop words, linked label identity, synonym-free person/logistics recall, and model audit metadata', async () => {
+  const identity = require('../lib/crm/identity');
+  const ask = require('../lib/crm/ask');
+  const promises = require('../lib/crm/promises');
+
+  // 1. Clean terms strip possessives, conversational/temporal noise, and self first name.
+  assert.deepEqual(
+    ask.terms("Get Tuzy's car tomorrow morning at 8am, Douglas will probably arrive on 19 December 2026"),
+    ['tuzy', 'car']
+  );
+
+  // 2. Person whose CRM name differs from her WhatsApp/identifier label ("Thuso monyane" vs "Tuzy").
+  const thuso = identity.createPerson({ space: 'personal', name: 'Thuso monyane' });
+  identity.linkIdentifier(thuso.id, 'phone', '+353894271153', 'Tuzy');
+
+  // Earlier chat (10 days ago): car keys in LTT bag + brake pedal warning.
+  const oldChat = sources.admitSource({
+    space: 'personal', kind: 'whatsapp', origin: 'whatsapp', externalId: 'wa-old', title: 'Tuzy',
+    occurredAt: T - 10 * 86400, direction: 'in',
+    text: '[Thu, 10 Dec, 15:23] Douglas: your car keys are in the big LTT bag in my office.\n[Thu, 10 Dec, 15:25] Tuzy: The vehicle will not start unless the brakes are pressed.',
+    participants: [{ role: 'from', phone: '+353894271153', name: 'Tuzy' }],
+  }).source;
+  atoms.applyAtoms(oldChat.id, [
+    { statement: "On 10 December 2026 Douglas told Tuzy that Tuzy's car keys are in the big LTT bag in Douglas's office.", kind: 'fact', quote: 'your car keys are in the big LTT bag in my office.', people: ['Douglas', 'Tuzy'], topics: ['transport'], confidence: 'high' },
+    { statement: 'Tuzy warned that the vehicle will not start unless the brakes are pressed.', kind: 'fact', quote: 'The vehicle will not start unless the brakes are pressed.', people: ['Tuzy'], topics: ['transport'], confidence: 'high' },
+  ]);
+  // Verify Tuzy resolved deterministically to Thuso via linked identifier label.
+  assert.equal(db.crm().prepare("SELECT COUNT(*) AS n FROM atom_mentions WHERE person_id = ? AND status = 'resolved'").get(thuso.id).n, 2);
+
+  // Add 18 small-talk facts so the 10-day-old keys fact is pushed past the recency window.
+  for (let i = 0; i < 18; i++) {
+    const ch = sources.admitSource({
+      space: 'personal', kind: 'whatsapp', origin: 'whatsapp', externalId: `wa-chat-${i}`, title: 'Tuzy',
+      occurredAt: T - (9 - Math.floor(i / 3)) * 86400 - i, direction: 'in',
+      text: `[Chat ${i}] Tuzy: It is sunny and warm at the cafe today number ${i}.`,
+      participants: [{ role: 'from', phone: '+353894271153', name: 'Tuzy' }],
+    }).source;
+    atoms.applyAtoms(ch.id, [
+      { statement: `Tuzy said it was sunny and warm at the cafe number ${i}.`, kind: 'fact', quote: `It is sunny and warm at the cafe today number ${i}.`, people: ['Tuzy'], confidence: 'high' },
+    ]);
+  }
+
+  // Unrelated garden email containing noisy stop words ("Douglas", "morning", "tomorrow", "will", "probably").
+  sources.admitSource({
+    space: 'personal', kind: 'email', origin: 'gmail', externalId: 'garden-noise', title: 'Fence repair quote',
+    occurredAt: T - 3600, direction: 'in',
+    text: 'Hi Douglas, I will probably come around tomorrow morning at 8am to inspect the fence.',
+  });
+
+  // Same-day WhatsApp burst with Tuzy mentioning leaving the office (no shared keyword with task!).
+  sources.admitSource({
+    space: 'personal', kind: 'whatsapp', origin: 'whatsapp', externalId: 'wa-office', title: 'Tuzy',
+    occurredAt: T - 1800, direction: 'out',
+    text: '[Fri, 18 Dec, 15:34] Douglas: Just left the Beacon office, nearly forgot my laptop.',
+    participants: [{ role: 'to', phone: '+353894271153', name: 'Tuzy' }],
+  });
+
+  // Origin message and task using a SYNONYM ("Yaris") — never mentions "car" or "keys"!
+  const origin = sources.admitSource({
+    space: 'personal', kind: 'whatsapp', origin: 'whatsapp', externalId: 'wa-origin', title: 'Tuzy',
+    occurredAt: T - 3600, direction: 'out',
+    text: '[Fri, 18 Dec, 12:15] Douglas: I will collect your Yaris tomorrow morning at 8am.',
+    participants: [{ role: 'to', phone: '+353894271153', name: 'Tuzy' }],
+  }).source;
+  atoms.applyAtoms(origin.id, [{
+    statement: "Douglas will collect Tuzy's Yaris tomorrow morning at 8am.",
+    kind: 'promise', quote: 'I will collect your Yaris tomorrow morning at 8am.',
+    people: ['Douglas', 'Tuzy'], topics: ['transport'], confidence: 'high',
+    promise: { direction: 'mine', who: 'Tuzy', action: "collect Tuzy's Yaris", due: '2026-12-19', certainty: 'clear', is_request: false },
+  }]);
+  const promiseAtom = db.crm().prepare("SELECT id FROM atoms WHERE kind = 'promise'").get();
+  const task = promises.makeTask(promiseAtom.id);
+
+  // Task detail derives Thuso automatically from the promise atom / personId.
+  const detail = tasks.detail(task);
+  assert.ok(detail.people.some(p => p.id === thuso.id), 'task resolves Thuso from Tuzy');
+
+  // Packet pulls: (a) 10-day-old keys & brakes facts despite "Yaris" synonym & 18 newer small-talk facts,
+  // (b) Friday's Beacon-office WhatsApp burst via recent same-counterparty source recall,
+  // (c) excludes the unrelated garden email that only matched stop words.
+  const pkt = help.packet(task);
+  assert.match(pkt.userPrompt, /big LTT bag in Douglas's office/, 'keys fact surfaced without keyword "car"');
+  assert.match(pkt.userPrompt, /will not start unless the brakes are pressed/, 'brakes warning surfaced');
+  assert.match(pkt.userPrompt, /Just left the Beacon office/, 'recent same-counterparty source surfaced');
+  assert.doesNotMatch(pkt.userPrompt, /Fence repair quote/, 'stop-word noise email excluded');
+
+  // 3. Auditability: winning model metadata stored on task_help and rendered on the card.
+  const q = queue();
+  assert.equal(help.enqueueNext(q, { t: T }), true);
+  q.job = {
+    status: 'completed',
+    claimed_by: 'mac:douglass-mini.home.arpa',
+    result: {
+      output: JSON.stringify({ gist: "Collect Tuzy's Yaris at 8am.", should: { verdict: 'do', text: 'Check keys tonight.', refs: ['S1'] }, steps: [{ text: 'Check the LTT bag.', refs: [] }] }),
+      meta: { runner: 'codex', model: 'gpt-6.2-sol', modelId: 'gpt-6.2-sol', effort: 'medium', durationMs: 42300, fallbackFrom: 'antigravity/gemini-4-neon', fallbackReason: 'quota' },
+    },
+  };
+  assert.deepEqual(help.collect(q, parse, T + 5), { written: task.id });
+  const shown = help.forTask(task.id);
+  assert.equal(shown.model.label, 'GPT-6.2 Sol');
+  assert.equal(shown.model.machine, 'Mac mini');
+  assert.equal(shown.model.effort, 'medium');
+  assert.equal(shown.model.fallbackFrom, 'Gemini 4 Neon');
+
+  const ejs = require('ejs');
+  const html = await ejs.renderFile(path.join(__dirname, '../views/crm/_task-help.ejs'),
+    { help: shown, t: task, space: 'personal', fmt: () => 'Yesterday' });
+  assert.match(html, /Written Yesterday · GPT-6\.2 Sol \(stand-in\)/);
+  assert.match(html, /stand-in for Gemini 4 Neon/);
+});
