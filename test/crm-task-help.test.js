@@ -197,9 +197,13 @@ test('stop words, linked label identity, synonym-free person/logistics recall, a
     ['tuzy', 'car']
   );
 
-  // 2. Person whose CRM name differs from her WhatsApp/identifier label ("Thuso monyane" vs "Tuzy").
+  // 2. Person whose CRM name differs from her WhatsApp/identifier label ("Thuso monyane" vs "Tuzy"),
+  // plus unrelated people whose names contain "car" as a substring ("Carol", "Care").
   const thuso = identity.createPerson({ space: 'personal', name: 'Thuso monyane' });
   identity.linkIdentifier(thuso.id, 'phone', '+353894271153', 'Tuzy');
+  identity.createPerson({ space: 'personal', name: 'Carol White' });
+  identity.createPerson({ space: 'personal', name: 'Noble Grounds Care' });
+  assert.deepEqual(ask.candidates('personal', "Get Tuzy's car").people.map(p => p.name), ['Thuso monyane']);
 
   // Earlier chat (10 days ago): car keys in LTT bag + brake pedal warning.
   const oldChat = sources.admitSource({
