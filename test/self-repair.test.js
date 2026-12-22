@@ -40,6 +40,8 @@ test('failures are told apart: this machine (sign-in, limit, missing) vs the mod
   assert.deepEqual(c('local subscription runner exited 1: Failed to authenticate: this login reached its time limit'), { kind: 'signin', reason: 'Claude sign-in expired' });
   assert.deepEqual(c("Claude Code can't use your Claude subscription, usually because a payment is past due"), { kind: 'signin', reason: 'Claude sign-in expired' });
   assert.deepEqual(c("usage_limit_reached: You've hit your 5-hour limit · resets 10:30pm (Europe/Dublin)"), { kind: 'limit', reason: 'Claude usage limit (resets 10:30pm)' });
+  assert.deepEqual(agent.classifyFailure("exited 1: Error: authentication required. Run 'agy' to log in, then retry. error: authentication failed or timed out", 'antigravity'), { kind: 'signin', reason: 'Antigravity sign-in expired' });
+  assert.deepEqual(agent.classifyFailure('exited 3: error: Individual quota reached. Please upgrade your subscription', 'antigravity'), { kind: 'limit', reason: 'Antigravity usage limit' });
   assert.equal(c('spawn /x/claude ENOENT').kind, 'missing');
   assert.equal(c('model at capacity').kind, 'other');
   assert.equal(c('local subscription runner timed out or overflowed after 600000ms').kind, 'other');
