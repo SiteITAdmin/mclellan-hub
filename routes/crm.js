@@ -180,6 +180,7 @@ router.get('/crm', (req, res) => res.redirect('/crm/work'));
 
 // ── Your turn ──────────────────────────────────────────────────────────────
 router.get('/crm/turn', (req, res) => {
+  res.set('Cache-Control', 'private, no-store');
   delete req.session.afterSignIn;
   const turn = require('../lib/crm/turn').view();
   res.locals.turnCount = turn.items.length;
@@ -187,6 +188,7 @@ router.get('/crm/turn', (req, res) => {
 });
 
 router.get('/crm/turn/state', (req, res) => {
+  res.set('Cache-Control', 'private, no-store');
   const turnLib = require('../lib/crm/turn');
   const r = turnLib.refresh(undefined, { opened: true });
   const score = turnLib.score();

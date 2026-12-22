@@ -81,6 +81,9 @@
 
 <script>
 (() => {
+  window.addEventListener('pageshow', e => {
+    if (e.persisted) window.location.reload();
+  });
   const stack = document.querySelector('[data-turn-stack]');
   if (!stack) return;
   const done = document.querySelector('[data-turn-done]');

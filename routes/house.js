@@ -31,6 +31,7 @@ const tabs = [
   ['mail', `${BASE}/mail`, 'Mail review'],
 ];
 const tabPath = Object.fromEntries(tabs.map(([key, href]) => [key, href]));
+const mailFromTurn = `${tabPath.mail}?from=turn`;
 const currency = new Intl.NumberFormat('en-IE', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 });
 const dublinDay = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Dublin', year: 'numeric', month: '2-digit', day: '2-digit' });
 const dublinTime = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Dublin', hour: '2-digit', minute: '2-digit' });
@@ -359,7 +360,7 @@ router.post(`${BASE}/history/refresh`, requireSameOrigin, writeLimiter, async (r
 });
 router.get(`${BASE}/viewings-offers`, (req, res) => show(res, 'viewings'));
 router.get(`${BASE}/purchase`, (req, res) => show(res, 'purchase'));
-router.get(`${BASE}/mail`, (req, res) => show(res, 'mail'));
+router.get(`${BASE}/mail`, (req, res) => show(res, 'mail', { ...model('mail'), fromTurn: req.query.from === 'turn' }));
 router.get(`${BASE}/entry/new`, (req, res) => {
   const data = model('entry-editor');
   const { kind, property_id, title } = req.query;
@@ -579,20 +580,25 @@ function saveEntry(req, res) {
 post('/entry', saveEntry, entryFailure);
 post('/entry/:id', saveEntry, entryFailure);
 
-function mailPost(path, action, notice) {
+function mailPost(path, action, notice, { review = false } = {}) {
   post(`/mail${path}`, (req, res) => {
     action(req);
     flash(req, notice);
+    if (review && req.query.from === 'turn') {
+      return res.redirect(house.pendingReviewCount() ? `${mailFromTurn}#house-review` : '/crm/turn');
+    }
     res.redirect(tabPath.mail);
   }, (req, res, message) => {
     flash(req, message, 'bad');
-    res.redirect(tabPath.mail);
+    res.redirect(review && req.query.from === 'turn' ? mailFromTurn : tabPath.mail);
   });
 }
 mailPost('/:id/accept', req => house.accept(req.params.id, {
   property_id: req.body.property_id, replace_id: req.body.replace_id,
-}), 'Update added to your tracker.');
-mailPost('/:id/dismiss', req => house.dismiss(req.params.id), 'Update dismissed.');
+}), 'Update added to your tracker.', { review: true });
+mailPost('/:id/dismiss', req => {
+  if (!house.dismiss(req.params.id)) throw new Error('This email update is no longer waiting for review.');
+}, 'Update dismissed.', { review: true });
 mailPost('/retry', () => house.retryMail(), 'Failed emails queued for another reading.');
 mailPost('/scan', () => house.requestScan(), 'Gmail scan requested.');
 

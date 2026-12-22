@@ -159,7 +159,7 @@
         <li class="house-event">
           <div>
             <span class="house-event-title"><%= ch.summary %></span>
-            <p class="house-meta"><%= fmt(ch.detected_at) %> · <%= ch.source === 'daft_mail' ? 'Daft alert email' : ch.source === 'daft_sold' ? 'Daft Sold' : ch.source === 'ppr' ? 'Property Price Register' : 'Daily Daft check' %></p>
+            <p class="house-meta"><%= fmt(ch.detected_at) %> · <%= ch.source === 'daft_mail' ? 'Daft alert email' : ch.source === 'manual' ? 'Manual edit' : ch.source === 'daft_sold' ? 'Daft Sold' : ch.source === 'ppr' ? 'Property Price Register' : 'Daily Daft check' %></p>
           </div>
           <div class="house-event-side">
             <span class="house-status" data-status="<%= ch.kind === 'sold_found' ? 'approved' : ch.kind === 'removed' ? 'declined' : ch.kind === 'price_change' ? 'submitted' : 'pending' %>"><%= label(ch.kind) %></span>

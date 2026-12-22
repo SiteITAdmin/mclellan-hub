@@ -1621,6 +1621,8 @@ body.crm-app .chip-item {
 .turn-day.future { opacity: .45; }
 .turn-score .meta, .turn-waiting, .turn-caused { font-size: 13px; color: var(--muted); }
 .turn-stack .turn-card:not(:first-child) { display: none; }
+.turn-card:only-child [data-turn-skip] { display: none; }
+[data-turn-done][hidden] { display: none; }
 .turn-card { padding: 24px; }
 .turn-card-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; color: var(--muted); }
 .turn-kind { font-weight: 600; text-transform: uppercase; letter-spacing: .04em; font-size: 12px; }

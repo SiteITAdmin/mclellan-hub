@@ -52,12 +52,18 @@
   <% } %>
 </section>
 
-<section class="house-section" aria-labelledby="house-review-heading">
-  <header class="house-section-head"><h2 id="house-review-heading">Review updates</h2></header>
+<section class="house-section" id="house-review" aria-labelledby="house-review-heading">
+  <header class="house-section-head">
+    <h2 id="house-review-heading">Review updates</h2>
+    <% if (fromTurn) { %><a class="btn text" href="/crm/turn">Back to Your turn</a><% } %>
+  </header>
+  <% const reviewQuery = fromTurn ? '?from=turn' : ''; %>
   <% if (!suggestions.length) { %><p class="house-empty">No email updates waiting for review.</p><% } %>
   <div class="house-review-list">
     <% for (const s of suggestions) { %>
-      <% const listing = s.listing, target = propertiesById.get(s.property_id), replaces = events.find(e => e.id === s.replaces_id); %>
+      <% const listing = s.listing, target = propertiesById.get(s.property_id), replaces = events.find(e => e.id === s.replaces_id);
+         const listingDaftId = listing?.url && /\/for-sale\/(?:[a-z0-9-]+\/){0,2}(\d+)$/i.exec(listing.url)?.[1];
+         const replacingDaft = Boolean(s.kind === 'listing' && target && listingDaftId && target.daft_id && target.daft_id !== listingDaftId); %>
       <article class="house-review-card">
         <div class="house-review-heading">
           <div>
@@ -76,6 +82,9 @@
           <p class="house-meta"><%= [s.day && entryDate(s.day), s.time, s.amount != null && cost(s.amount), s.person].filter(Boolean).join(' · ') %></p>
         <% } %>
         <% if (s.details) { %><p class="house-detail"><%= s.details %></p><% } %>
+        <% if (replacingDaft) { %>
+          <p class="house-meta">Saving onto <strong><%= target.title %></strong> will replace its saved Daft listing (#<%= target.daft_id %> → #<%= listingDaftId %>) and resume active tracking, or choose “Save as new property” below.</p>
+        <% } %>
         <% if (s.quote) { %><blockquote><%= s.quote %></blockquote><% } %>
         <% const reviewHref = linkUrl(listing?.url || target?.url);
            const reviewSv = streetViewUrl(listing || target); %>
@@ -87,14 +96,14 @@
           </div>
         <% } %>
         <div class="house-review-actions">
-          <form method="post" class="house-review-confirm" action="<%= base %>/mail/<%= encodeURIComponent(s.id) %>/accept">
+          <form method="post" class="house-review-confirm" action="<%= base %>/mail/<%= encodeURIComponent(s.id) %>/accept<%= reviewQuery %>">
             <% if (properties.length) { %>
               <label>Property
                 <select class="input" name="property_id">
                   <% if (s.kind !== 'listing') { %>
                     <option value="none">No property selected</option>
-                  <% } else if (!target) { %>
-                    <option value="">Save as new property</option>
+                  <% } else { %>
+                    <option value="new" <% if (!target) { %>selected<% } %>>Save as new property</option>
                   <% } %>
                   <% for (const p of properties) { %><option value="<%= p.id %>" <% if (p.id === target?.id) { %>selected<% } %>><%= p.title %></option><% } %>
                 </select>
@@ -107,7 +116,7 @@
             <% } %>
             <button class="btn primary" type="submit"><%= listing && s.kind === 'listing' ? 'Save listing update' : 'Confirm update' %></button>
           </form>
-          <form action="<%= base %>/mail/<%= encodeURIComponent(s.id) %>/dismiss" method="post"><button class="btn text" type="submit" aria-label="Dismiss <%= s.title %>">Dismiss</button></form>
+          <form action="<%= base %>/mail/<%= encodeURIComponent(s.id) %>/dismiss<%= reviewQuery %>" method="post"><button class="btn text" type="submit" aria-label="Dismiss <%= s.title %>">Dismiss</button></form>
         </div>
       </article>
     <% } %>

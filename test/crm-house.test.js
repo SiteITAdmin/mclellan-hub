@@ -369,6 +369,62 @@ test('house pages and write forms require the signed-in Personal workspace and s
   }
 });
 
+test('Your turn opens House mail review and clears the card after the last decision', async () => {
+  const { server, origin } = serve();
+  const jobs = fakeJobs();
+  const suggest = (id, finding) => {
+    capture(id, { body: finding.quote });
+    house.readTick({ jobs, t: T + 60 });
+    jobs.finish([finding]);
+    house.readTick({ jobs, t: T + 120 });
+  };
+  const get = path => fetch(origin + path);
+  const submit = path => fetch(origin + path, {
+    method: 'POST', headers: { Origin: origin }, body: new URLSearchParams(), redirect: 'manual',
+  });
+  try {
+    suggest('solicitor', { kind: 'legal', title: 'Solicitor instructed', status: 'appointed',
+      quote: 'We are instructed as your solicitor on the purchase.' });
+    const [first] = house.dashboard().suggestions;
+    const turnPage = await get('/crm/turn');
+    assert.equal(turnPage.headers.get('cache-control'), 'private, no-store');
+    const turnHtml = await turnPage.text();
+    assert.match(turnHtml, /1 email update to confirm/);
+    const reviewLink = turnHtml.match(/href="([^"]+)">Review update<\/a>/)?.[1];
+    assert.equal(reviewLink, '/house/mail?from=turn#house-review');
+
+    const reviewHtml = await (await get(reviewLink)).text();
+    assert.match(reviewHtml, /id="house-review"/);
+    assert.match(reviewHtml, /href="\/crm\/turn">Back to Your turn<\/a>/);
+    const accept = reviewHtml.match(/class="house-review-confirm" action="([^"]+)"/)?.[1];
+    assert.equal(accept, `/house/mail/${first.id}/accept?from=turn`);
+    assert.equal(house.pendingReviewCount(), 1, 'opening review leaves the suggestion pending');
+
+    suggest('mortgage', { kind: 'mortgage', title: 'Mortgage application call', status: 'requested',
+      quote: 'Please arrange a call to discuss your mortgage application.' });
+    const confirmed = await submit(accept);
+    assert.equal(confirmed.headers.get('location'), reviewLink);
+    assert.equal(house.pendingReviewCount(), 1, 'another update is still waiting');
+
+    const stale = await submit(`/house/mail/${first.id}/dismiss?from=turn`);
+    assert.equal(stale.headers.get('location'), '/house/mail?from=turn');
+    const remainingHtml = await (await get(stale.headers.get('location'))).text();
+    assert.match(remainingHtml, /This email update is no longer waiting for review/);
+    assert.equal(house.dashboard().events.find(event => event.id === first.id)?.state, 'confirmed');
+    const dismiss = remainingHtml.match(/action="([^"]+\/dismiss\?from=turn)"/)?.[1];
+    assert.ok(dismiss);
+    const dismissed = await submit(dismiss);
+    assert.equal(dismissed.headers.get('location'), '/crm/turn');
+
+    const clearedHtml = await (await get(dismissed.headers.get('location'))).text();
+    assert.match(clearedHtml, /Nothing is waiting on you/);
+    assert.doesNotMatch(clearedHtml, /data-turn-key="house:mail"/);
+    const state = await (await get('/crm/turn/state')).json();
+    assert.equal(state.count, 0);
+    assert.equal(state.score.cleared, 1, 'the grouped house card clears once');
+  } finally { server.close(); }
+});
+
 test('Daft alerts extract and save bathroom counts, backfill legacy properties, and flag unpopulated filter exclusions', async () => {
   const jobs = fakeJobs();
   const quote = '114 Briarfield Road, Kilbarrack, Dublin 5 €365,000 3 Bed · 2 Bath · 104 m² · Terrace';
@@ -461,4 +517,150 @@ test('new development schemes are never stored, while a single unit in a scheme 
     ['6 Rowan Grove, Bray', 'The Coot, Canal Gardens, Luttrellstown'],
     'the scheme is never stored while the single unit and regular house are',
   );
+});
+
+test('relisted Daft properties auto-update exact matches, resume active tracking, and clear cleanly in Mail review', async () => {
+  const tracker = require('../lib/crm/house/tracker');
+  const OLD_URL = 'https://www.daft.ie/for-sale/13-briarfield-road-kilbarrack-dublin-5/6737492';
+  const NEW_URL = 'https://www.daft.ie/for-sale/13-briarfield-road-kilbarrack-dublin-5/6747221';
+  const ALT_URL = 'https://www.daft.ie/for-sale/13-briarfield-road-kilbarrack-dublin-5/6749999';
+  const CUBES_1 = 'https://www.daft.ie/for-sale/the-cubes-beacon-south-quarter-sandyford-dublin-18/6800001';
+  const CUBES_2 = 'https://www.daft.ie/for-sale/the-cubes-beacon-south-quarter-sandyford-dublin-18/6800002';
+
+  // 1. Exact saved house previously marked removed is auto-relisted when a new Daft ID arrives.
+  const saved = house.saveProperty({
+    title: '13 Briarfield Road, Kilbarrack, Dublin 5',
+    address: '13 Briarfield Road, Kilbarrack, Dublin 5',
+    url: OLD_URL,
+    asking_price: '375000',
+    beds: '3',
+    baths: '1',
+    area: '75',
+  });
+  tracker.recordExternalRemoval(saved.id, { reason: 'Daft redirected off the listing page.', t: T });
+  assert.equal(tracker.getForProperty(saved.id).listing_state, 'removed');
+  assert.equal(tracker.getForProperty(saved.id).sold_status, 'watching');
+
+  const jobs = fakeJobs();
+  const relistQuote = '13 Briarfield Road, Kilbarrack, Dublin 5 €369,000 3 Bed · 1 Bath · 75 m² · Terrace';
+  capture('relist-auto', { body: `${relistQuote}\n${NEW_URL}`, links: [NEW_URL], at: T + 60 });
+  await house.readTick({ jobs, t: T + 120 });
+  jobs.finish([{
+    kind: 'listing',
+    title: 'Daft listing update: 13 Briarfield Road, Kilbarrack',
+    status: 'received',
+    property_id: saved.id,
+    details: 'The alert links to a different Daft listing URL for the saved address.',
+    quote: relistQuote,
+    listing: {
+      title: '13 Briarfield Road, Kilbarrack, Dublin 5',
+      address: '13 Briarfield Road, Kilbarrack, Dublin 5',
+      url: NEW_URL,
+      asking_price: 369000,
+      beds: 3,
+      baths: 1,
+      area: 75,
+    },
+  }]);
+  await house.readTick({ jobs, t: T + 180 });
+
+  assert.equal(house.dashboard().suggestions.length, 0, 'unambiguous relisting auto-saves without clogging Mail review');
+  const updated = house.getProperty(saved.id);
+  assert.equal(updated.url, NEW_URL);
+  assert.equal(updated.daft_id, '6747221');
+  assert.equal(updated.asking_price, 369000);
+  const trAfter = tracker.getForProperty(saved.id);
+  assert.equal(trAfter.listing_state, 'active');
+  assert.equal(trAfter.sold_status, 'idle');
+  assert.equal(trAfter.removed_at, null);
+  assert.ok(trAfter.next_check_at > 0);
+  assert.ok(trAfter.changes.some(c => c.kind === 'relisted' && c.summary.includes('#6737492 → #6747221')));
+  assert.ok(trAfter.changes.some(c => c.kind === 'price_change' && c.old_value === '375000' && c.new_value === '369000'));
+
+  // 2. An ambiguous Daft URL update (building address without unit number, or already-queued suggestion)
+  // goes to Mail review and can either replace the existing Daft listing OR save as a new property.
+  const cubes = house.saveProperty({
+    title: 'The Cubes, Beacon South Quarter, Sandyford, Dublin 18',
+    address: 'The Cubes, Beacon South Quarter, Sandyford, Dublin 18',
+    url: CUBES_1,
+    asking_price: '390000',
+    beds: '2',
+  });
+  tracker.recordExternalRemoval(cubes.id, { reason: 'Listing removed.', t: T + 200 });
+
+  const cubesQuote = 'The Cubes, Beacon South Quarter, Sandyford, Dublin 18 €395,000 2 Bed';
+  capture('relist-ambig', { body: `${cubesQuote}\n${CUBES_2}`, links: [CUBES_2], at: T + 240 });
+  await house.readTick({ jobs, t: T + 300 });
+  jobs.finish([{
+    kind: 'listing',
+    title: 'Daft listing update: The Cubes',
+    status: 'received',
+    property_id: cubes.id,
+    details: 'The alert links to a different Daft listing URL for the saved address.',
+    quote: cubesQuote,
+    listing: {
+      title: 'The Cubes, Beacon South Quarter, Sandyford, Dublin 18',
+      address: 'The Cubes, Beacon South Quarter, Sandyford, Dublin 18',
+      url: CUBES_2,
+      asking_price: 395000,
+      beds: 2,
+    },
+  }]);
+  await house.readTick({ jobs, t: T + 360 });
+  assert.equal(house.dashboard().suggestions.length, 1, 'unitless building address waits for confirmation');
+
+  const owner = serve();
+  try {
+    const [sug] = house.dashboard().suggestions;
+    const mailHtml = await (await fetch(`${owner.origin}${BASE}/mail?from=turn`)).text();
+    assert.match(mailHtml, /replace its saved Daft listing \(#6800001 → #6800002\)/);
+    assert.match(mailHtml, /<option value="new"/);
+
+    const res = await fetch(`${owner.origin}${BASE}/mail/${sug.id}/accept?from=turn`, {
+      method: 'POST',
+      headers: { Origin: owner.origin },
+      body: new URLSearchParams({ property_id: cubes.id }),
+      redirect: 'manual',
+    });
+    assert.equal(res.status, 302);
+    assert.equal(res.headers.get('location'), '/crm/turn');
+    assert.equal(house.pendingReviewCount(), 0);
+    assert.equal(house.getProperty(cubes.id).daft_id, '6800002');
+    assert.equal(tracker.getForProperty(cubes.id).listing_state, 'active');
+
+    // 3. Choosing "Save as new property" creates a distinct property without altering the existing one.
+    const altQuote = '13 Briarfield Road, Kilbarrack, Dublin 5 €380,000 4 Bed';
+    capture('relist-new-prop', { body: `${altQuote}\n${ALT_URL}`, links: [ALT_URL], at: T + 400 });
+    await house.readTick({ jobs, t: T + 460 });
+    jobs.finish([{
+      kind: 'listing',
+      title: 'Daft listing update: 13 Briarfield Road (4 bed)',
+      status: 'received',
+      property_id: saved.id,
+      quote: altQuote,
+      listing: {
+        title: '13 Briarfield Road, Kilbarrack, Dublin 5',
+        address: '13 Briarfield Road, Kilbarrack, Dublin 5',
+        url: ALT_URL,
+        asking_price: 380000,
+        beds: 4,
+      },
+    }]);
+    await house.readTick({ jobs, t: T + 520 });
+    const [sugNew] = house.dashboard().suggestions;
+    assert.ok(sugNew, 'bed count mismatch waits in Mail review');
+
+    const resNew = await fetch(`${owner.origin}${BASE}/mail/${sugNew.id}/accept?from=turn`, {
+      method: 'POST',
+      headers: { Origin: owner.origin },
+      body: new URLSearchParams({ property_id: 'new' }),
+      redirect: 'manual',
+    });
+    assert.equal(resNew.status, 302);
+    assert.equal(house.pendingReviewCount(), 0);
+    assert.equal(house.getProperty(saved.id).daft_id, '6747221', 'original property kept its Daft listing');
+    assert.ok(house.dashboard().properties.some(p => p.daft_id === '6749999' && p.id !== saved.id), 'new property created');
+  } finally {
+    owner.server.close();
+  }
 });
