@@ -1,16 +1,38 @@
 <% const todayDate = new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/Dublin' }); %>
 <% if (!taskList.length) { %><div class="empty">No tasks here yet.</div><% } %>
-<%# Tasks in one job are shown together under the job, where the job's first task falls. %>
+<%# Tasks in one job are shown together under the job, where the job's first task falls.
+    When standaloneFirst is set (the Tasks page), tasks without a job appear together at the top. %>
 <% const groups = [], byJob = new Map();
    for (const task of taskList) {
      const job = task.job && task.job.open + task.job.done >= 2 ? task.job : null;
      if (job && byJob.has(job.id)) { byJob.get(job.id).items.push(task); continue; }
      const g = { job, items: [task] }; groups.push(g); if (job) byJob.set(job.id, g);
-   } %>
+   }
+   const standalone = locals.standaloneFirst ? groups.filter(g => !g.job) : [];
+   const jobGroups = locals.standaloneFirst ? groups.filter(g => g.job) : [];
+   const split = locals.standaloneFirst && standalone.length > 0 && jobGroups.length > 0;
+   const ordered = locals.standaloneFirst ? [...standalone, ...jobGroups] : groups; %>
+<% if (split) { %>
+<h3 class="group-label">Without a job (<%= standalone.length %>)</h3>
 <div class="rows">
-<% for (const g of groups) { %>
+<% for (const g of standalone) { %>
+  <% for (const task of g.items) { %><%- include('_task-row', { task, todayDate, quickDates: locals.quickDates || null }) %><% } %>
+<% } %>
+</div>
+<h3 class="group-label" style="margin-top:16px">Jobs (<%= jobGroups.length %>)</h3>
+<div class="rows">
+<% for (const g of jobGroups) { %>
+  <div class="job-group"><%- include('_job-head', { job: g.job }) %><div class="rows">
+  <% for (const task of g.items) { %><%- include('_task-row', { task, todayDate, quickDates: locals.quickDates || null }) %><% } %>
+  </div></div>
+<% } %>
+</div>
+<% } else { %>
+<div class="rows">
+<% for (const g of ordered) { %>
   <% if (g.job) { %><div class="job-group"><%- include('_job-head', { job: g.job }) %><div class="rows"><% } %>
   <% for (const task of g.items) { %><%- include('_task-row', { task, todayDate, quickDates: locals.quickDates || null }) %><% } %>
   <% if (g.job) { %></div></div><% } %>
 <% } %>
 </div>
+<% } %>

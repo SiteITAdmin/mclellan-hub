@@ -63,5 +63,5 @@
 </form>
 
 <% if (sync?.last_error) { %><p class="flash bad" role="status"><%= sync.last_error %></p><% } %>
-<section class="grid first"><div class="panel s12"><%- include('_tasks', { taskList: list, taskBack: currentBack, quickDates: status === 'needsAction' ? dates : null }) %></div></section>
+<section class="grid first"><div class="panel s12"><%- include('_tasks', { taskList: list, taskBack: currentBack, quickDates: status === 'needsAction' ? dates : null, standaloneFirst: true }) %></div></section>
 <%- include('_bottom') %>

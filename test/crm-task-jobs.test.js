@@ -249,6 +249,12 @@ test('lists show a job once with its steps, and the job and task pages render', 
   for (const t of [r.list, r.visitors, r.members, r.owner]) assert.ok(inJob.includes(t.title), `${t.title} sits under the job`);
   assert.ok(list.indexOf('Arrange a call') > list.indexOf('Rename NCHD Owner'), 'loose tasks stay outside the group');
 
+  const tasksList = ejs.render(fs.readFileSync(path.join(views, '_tasks.ejs'), 'utf8'), { ...locals, taskList: tasks.list('work'), taskBack: '/crm/work/tasks', standaloneFirst: true }, { filename: path.join(views, '_tasks.ejs') });
+  assert.match(tasksList, /Without a job \(2\)/);
+  assert.match(tasksList, /Jobs \(1\)/);
+  assert.ok(tasksList.indexOf('Arrange a call') < tasksList.indexOf('job-group'), 'tasks without a job appear above job groups on the Tasks page');
+  assert.ok(tasksList.indexOf('Build report dashboards') < tasksList.indexOf('job-group'), 'all standalone tasks sit above job groups');
+
   const page = ejs.render(fs.readFileSync(path.join(views, 'job.ejs'), 'utf8').replace(/<%- include\('_(top|bottom)'\) %>/g, ''), { ...locals, job: jobsLib.forJob(id, 'work') }, { filename: path.join(views, 'job.ejs') });
   assert.match(page, /<h1>Stop NCHDs editing the draft rosters<\/h1>/);
   assert.match(page, /Names are not access\./);
