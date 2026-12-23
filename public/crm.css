@@ -84,7 +84,7 @@ button { font: inherit; color: inherit; }
 .user small { display: block; color: var(--muted); font-size: 12px; line-height: 16px; }
 
 .canvas { padding: 56px 24px 64px; min-width: 0; }
-.column { width: 100%; max-width: 1100px; margin: 0 auto; }
+.column { width: 100%; max-width: 1100px; margin: 0 auto; min-width: 0; }
 
 /* ---------- buttons ---------- */
 .btn {
@@ -118,7 +118,7 @@ button { font: inherit; color: inherit; }
 
 /* ---------- panels ---------- */
 .panel { background: var(--panel); border-radius: var(--radius-card); padding: var(--pad); min-width: 0; }
-.panel-head { display: flex; align-items: center; gap: 8px; margin-bottom: 14px; min-height: 24px; }
+.panel-head { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; margin-bottom: 14px; min-height: 24px; }
 .panel-head h2 { margin: 0; font-size: 14px; line-height: 20px; font-weight: 600; }
 .panel-head .chip { font-size: 12px; color: var(--muted); }
 .panel-head .end { margin-left: auto; font-size: 13px; color: var(--muted); }
@@ -278,10 +278,10 @@ button { font: inherit; color: inherit; }
 /* ---------- tablet and phone ---------- */
 .topbar { display: none; }
 @media (max-width: 1100px) {
-  .shell { grid-template-columns: 1fr; }
+  .shell { grid-template-columns: minmax(0, 1fr); }
   .sidebar { display: none; }
   .topbar {
-    display: flex; align-items: center; gap: 12px; height: 48px; padding: 0 16px; position: sticky; top: 0; z-index: 2;
+    display: flex; align-items: center; gap: 12px; height: 48px; padding: 0 16px; position: sticky; top: 0; z-index: 10;
     background: var(--ground); border-bottom: 1px solid var(--border);
   }
   .topbar .t { font-weight: 600; }
@@ -413,10 +413,11 @@ a.tag:hover { color: var(--text); border-color: var(--control); }
 }
 
 /* Promises ledger */
-.promise-list { display: grid; gap: 2px; }
-.promise { display: grid; gap: 6px; padding: 12px 0; border-top: 1px solid var(--line, rgba(0,0,0,.08)); }
+.promise-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; min-width: 0; }
+.promise { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; padding: 12px 0; border-top: 1px solid var(--line, rgba(0,0,0,.08)); min-width: 0; }
+.promise > * { min-width: 0; }
 .promise:first-child { border-top: 0; padding-top: 0; }
-.promise .what { font-weight: 500; }
+.promise .what { font-weight: 500; overflow-wrap: anywhere; }
 .promise .meta { color: var(--muted); font-size: 13px; display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
 .promise .quote { color: var(--muted); font-size: 13px; }
 .promise .late { color: var(--negative); font-weight: 500; }
@@ -679,10 +680,10 @@ details.del .btn { color: var(--negative); border-color: var(--negative); height
 }
 
 /* Jobs: tasks that are one piece of work, shown together */
-.job-group { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--row-edge); border-radius: var(--radius-row); background: var(--panel); }
+.job-group { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 12px; border: 1px solid var(--row-edge); border-radius: var(--radius-row); background: var(--panel); min-width: 0; }
 .job-group > .rows, .job-group > .promise-list { padding-left: 12px; border-left: 2px solid var(--row-edge); }
 .promise-list > .job-group { margin: 8px 0; }
-.job-head { display: grid; gap: 4px; }
+.job-head { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; min-width: 0; }
 .job-head .what { font-weight: 600; overflow-wrap: anywhere; }
 .job-head .meta { color: var(--muted); font-size: 13px; }
 .job-steps { margin: 0; padding-left: 20px; display: grid; gap: 6px; }
@@ -691,9 +692,9 @@ details.del .btn { color: var(--negative); border-color: var(--negative); height
 .job-suggest:first-of-type { border-top: 0; }
 .job-suggest .acts { display: flex; gap: 8px; flex-wrap: wrap; }
 .inline-form { display: inline; }
-.review-form, .followup-accept { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 0; }
-.review-form .input, .followup-accept .input { height: 30px; padding: 0 10px; font-size: 13px; }
-.review-form .input.said { flex: 1 1 240px; }
+.review-form, .followup-accept { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 0; min-width: 0; max-width: 100%; }
+.review-form .input, .followup-accept .input { height: 30px; padding: 0 10px; font-size: 13px; max-width: 100%; }
+.review-form .input.said { flex: 1 1 240px; min-width: 0; }
 .task-warning form.inline { display: inline; margin-left: 6px; }
 .title-row > .acts { display: flex; gap: 8px; flex-wrap: wrap; }
 .meeting-wait { margin: 0; font-size: 13px; }
@@ -1026,6 +1027,11 @@ body.crm-app .select:focus,
 body.crm-app .textarea:focus {
   border-color: var(--accent);
   outline: none;
+}
+body.crm-app .review-form .input,
+body.crm-app .review-form .select,
+body.crm-app .followup-accept .input {
+  height: 34px;
 }
 
 /* Action strip pills */
@@ -1603,6 +1609,29 @@ body.crm-app .chip-item {
   body.crm-app .rowcard.owe { grid-template-columns: 32px 1fr 38px; }
   body.crm-app .rowcard.wa-row .select,
   body.crm-app .rowcard.wa-row select[name="project"] { font-size: 16px; max-width: 100%; width: auto; flex: 1 1 160px; }
+  body.crm-app .review-form,
+  body.crm-app .followup-accept { gap: 8px; }
+  body.crm-app .review-form .input.said,
+  body.crm-app .review-form .select {
+    flex: 1 1 100%;
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    font-size: 16px;
+  }
+  body.crm-app .review-form input[type="date"],
+  body.crm-app .followup-accept input[type="date"] {
+    flex: 0 1 148px;
+    min-width: 136px;
+    max-width: 100%;
+    font-size: 16px;
+  }
+  body.crm-app .followup-accept label {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    max-width: 100%;
+  }
 }
 
 @media print {
