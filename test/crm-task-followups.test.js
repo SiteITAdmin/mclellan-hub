@@ -115,10 +115,12 @@ test('finished tasks wait to settle, go to the Mac together, and come back as ch
   assert.equal(q.sent[0].payload.model, require('../lib/feature-runners').MODELS.opus.model);
   assert.equal(followups.enqueueNext(q, t0 + 300), false, 'one at a time');
 
+  const futureDue = require('../lib/crm/planner').addDays(require('../lib/crm/planner').dublinDate(T), 10);
+  const expectedChase = require('../lib/crm/planner').shortDate(promises.chaseAt({ said_at: T, due: futureDue }));
   q.reply({ tasks: [
     { id: 'T1', followups: [] },
     { id: 'T2', followups: [
-      { direction: 'owed_to_me', who: 'Mary Byrne', action: 'decide on the quote after the board meeting', due: '2026-12-02', why: 'The quote went to Mary for her board.' },
+      { direction: 'owed_to_me', who: 'Mary Byrne', action: 'decide on the quote after the board meeting', due: futureDue, why: 'The quote went to Mary for her board.' },
       { direction: 'mine', who: 'Fiona Invented', action: 'send Mary the migration timeline', due: 'next week', why: 'She will need it.' },
       { direction: 'mine', who: null, action: 'a third one is too many', due: null, why: '' },
     ] },
@@ -129,8 +131,8 @@ test('finished tasks wait to settle, go to the Mac together, and come back as ch
   const list = followups.suggested('work');
   assert.equal(list.length, 2);
   const owed = list.find(s => s.direction === 'owed_to_me'), mine = list.find(s => s.direction === 'mine');
-  assert.equal(owed.who, 'Mary Byrne'); assert.equal(owed.due, '2026-12-02');
-  assert.match(owed.chaseNote, /Chase task on Thu, 3 Dec/);
+  assert.equal(owed.who, 'Mary Byrne'); assert.equal(owed.due, futureDue);
+  assert.equal(owed.chaseNote, `Chase task on ${expectedChase} if nothing arrives`);
   assert.equal(mine.who, '', 'a name not in the evidence is dropped, not believed');
   assert.equal(mine.due, null, 'a date that is not a date is dropped');
   assert.equal(followups.state('work', t0 + 400).thinking, 0);
@@ -238,4 +240,30 @@ test('the review page and Today render the steps, the dates and the follow-ups',
   const today = require('../lib/crm/views').today('work');
   assert.equal(today.followups.list.length, 1);
   assert.deepEqual(today.reviewCounts, { open: 2, undated: 2, late: 0 });
+});
+
+test('follow-up prompt includes dismissed job steps, dismissed job follow-ups, and job completion state', () => {
+  const { draft, send, book } = quoteJob();
+  const jobId = tasks.get(draft.id).job_id;
+  const q = queue();
+
+  // Dismiss a suggested next step on the job, and dismiss a prior follow-up on another task in the same job.
+  crm().prepare("INSERT INTO job_steps (id, job_id, text, why, refs, state, created_at) VALUES (?, ?, ?, ?, '[]', 'dismissed', ?)")
+    .run('step-1', jobId, 'Get written sign-off from Mary Byrne', 'Needed before finalising the migration.', T);
+  tasks.edit(send.id, { status: 'completed' });
+  crm().prepare(`INSERT INTO followup_suggestions (id, task_id, space, direction, who, action, due, why, state, created_at)
+    VALUES (?, ?, 'work', 'mine', 'Mary Byrne', 'Send the revised quote again', NULL, '', 'dismissed', ?)`).run('fu-1', send.id, T);
+  crm().prepare("INSERT OR REPLACE INTO task_followups (task_id, space, status, created_at, tried_at) VALUES (?, 'work', 'done', ?, ?)").run(send.id, T, T);
+
+  // Finish the remaining tasks so the entire job is now completed.
+  tasks.edit(book.id, { status: 'completed' });
+  crm().prepare("INSERT OR REPLACE INTO task_followups (task_id, space, status, created_at, tried_at) VALUES (?, 'work', 'done', ?, ?)").run(book.id, T, T);
+  tasks.edit(draft.id, { status: 'completed' });
+
+  assert.equal(followups.enqueueNext(q, T + 500), true);
+  const { systemPrompt, userPrompt } = q.sent[0].payload;
+  assert.match(systemPrompt, /already marked "Not needed"/);
+  assert.match(systemPrompt, /treat the job as closed/);
+  assert.match(userPrompt, /All steps of that job are now completed\./);
+  assert.match(userPrompt, /Next steps or follow-ups for that job that Douglas already marked "Not needed": Get written sign-off from Mary Byrne \(Needed before finalising the migration\.\); Send the revised quote again \(Mary Byrne\)/);
 });
