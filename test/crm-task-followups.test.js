@@ -183,6 +183,39 @@ test('accepting puts the follow-up in the ledger: owed to you is chased later, y
   return promises.run().then(() => { assert.equal(crm().prepare("SELECT COUNT(*) AS n FROM tasks WHERE origin = 'promise'").get().n, 1); });
 });
 
+test('accepted follow-up promises can be deleted while keeping their notes and task history', () => {
+  const { send } = quoteJob();
+  const q = queue();
+  const finished = tasks.edit(send.id, { status: 'completed' });
+  followups.enqueueNext(q, T + 500);
+  q.reply({ tasks: [{ id: 'T1', followups: [
+    { direction: 'owed_to_me', who: 'Mary Byrne', action: 'decide on the quote' },
+    { direction: 'mine', who: 'Mary Byrne', action: 'send the migration timeline' },
+  ] }] });
+  followups.collect(q, parse, T + 600);
+  const suggestions = followups.suggested('work');
+  const owed = followups.accept(suggestions.find(s => s.direction === 'owed_to_me').id);
+  const mine = followups.accept(suggestions.find(s => s.direction === 'mine').id);
+  const readNotes = crm().prepare("SELECT id, text FROM sources WHERE origin = 'task_followup' ORDER BY id");
+  const notes = readNotes.all();
+  const job = jobsLib.get(finished.job_id);
+  const facts = require('../lib/crm/facts');
+
+  facts.deleteFact(owed.atomId, 'work');
+  assert.deepEqual(facts.deleteMany([mine.atomId], 'work'), { count: 1 });
+
+  const accepted = crm().prepare('SELECT state, atom_id, task_id FROM followup_suggestions WHERE id = ?');
+  for (const s of suggestions) assert.deepEqual(accepted.get(s.id), { state: 'accepted', atom_id: null, task_id: send.id });
+  assert.equal(promises.get(owed.atomId), null);
+  assert.equal(promises.get(mine.atomId), null);
+  assert.equal(crm().prepare('SELECT COUNT(*) AS n FROM deleted_facts').get().n, 2);
+  assert.deepEqual(readNotes.all(), notes);
+  assert.deepEqual(tasks.get(send.id), finished);
+  assert.equal(tasks.get(mine.task.id).status, 'needsAction');
+  assert.equal(tasks.get(mine.task.id).job_id, job.id);
+  assert.deepEqual(jobsLib.get(job.id), job);
+});
+
 test('dismissed, failed, stale and reopened finishes behave; failures are visible and can be asked again', () => {
   const { draft, send } = quoteJob();
   const q = queue();
