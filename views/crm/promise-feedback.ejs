@@ -1,0 +1,43 @@
+<%- include('_top') %>
+<div class="greeting">
+  <div><h1>Feedback and dismissals</h1>
+    <p class="subline">The Hub only learns from reasons you choose. You can leave any dismissal blank.</p>
+  </div>
+  <a class="btn small" href="/crm/personal/promises">All promises</a>
+</div>
+<section class="grid first">
+  <div class="panel s12">
+    <div class="panel-head"><h2>Checks for future messages</h2></div>
+    <p class="subline">The same correction on two different sources adds a check for that channel and sender direction. Meetings and messages with an unclear speaker stay on record only.</p>
+    <% if (!feedback.patterns.length) { %><div class="empty">No repeated corrections yet.</div><% } %>
+    <% for (const g of feedback.patterns) { %>
+      <div class="promise">
+        <div class="what"><%= g.label %></div>
+        <div class="meta"><%= g.channel %> · <%= g.voice %> · <%= g.count %> sources</div>
+        <div class="quote"><%= g.advice %></div>
+      </div>
+    <% } %>
+  </div>
+</section>
+<% for (const saved of [false, true]) {
+     const group = feedback.rows.filter(item => !!item.reason === saved); %>
+  <section class="grid"><div class="panel s12">
+    <div class="panel-head"><h2><%= saved ? 'Your feedback' : 'Dismissed without a reason' %></h2><span class="chip"><%= group.length %></span></div>
+    <% if (!group.length) { %><div class="empty"><%= saved ? 'No feedback saved yet.' : 'No dismissals to show.' %></div><% } %>
+    <div class="promise-list">
+    <% for (const item of group) { %>
+      <div class="promise">
+        <div class="what"><%= item.direction === 'mine' ? 'For you' : item.is_request ? 'You asked' : 'Waiting for' %><%= item.who ? ' · ' + item.who : '' %> · <%= item.action %></div>
+        <div class="quote">“<%= item.quote %>”</div>
+        <div class="meta">
+          <span><%= fmt(item.recorded_at || item.closed_at, 'date') %></span>
+          <a href="/crm/personal/sources/<%= item.source_id %>"><%= feedback.channels[item.kind] %> · <%= item.title || 'Read the source' %></a>
+          <% if (saved && !item.author) { %><span>Saved for reference only</span><% } %>
+        </div>
+        <%- include('_promise-feedback', { item, back: '/crm/personal/promises/feedback', showQuote: false }) %>
+      </div>
+    <% } %>
+    </div>
+  </div></section>
+<% } %>
+<%- include('_bottom') %>

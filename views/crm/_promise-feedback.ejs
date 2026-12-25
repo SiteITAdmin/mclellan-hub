@@ -1,0 +1,17 @@
+<details class="promise-feedback">
+  <summary><%= item.reason ? 'Feedback · ' + feedback.labels[item.reason] : 'What did the Hub get wrong?' %></summary>
+  <% if (showQuote) { %><div class="quote">Original wording · “<%= item.quote %>”</div><% } %>
+  <p>Choose one reason. This leaves the entry and any linked task as they are.</p>
+  <form class="acts" method="post" action="/crm/personal/promises/<%= item.atom_id %>/feedback" data-async="reload">
+    <input type="hidden" name="back" value="<%= back %>">
+    <input type="hidden" name="sourceId" value="<%= item.source_id %>">
+    <input type="hidden" name="previous" value="<%= item.reason || '' %>">
+    <% for (const [reason,label] of Object.entries(feedback.labels)) { if (reason !== item.reason) { %>
+      <button class="btn small" name="reason" value="<%= reason %>"><%= label %></button>
+    <% } } %>
+    <% if (item.reason) { %><button class="btn small" name="reason" value="undo">Undo feedback</button><% } %>
+  </form>
+  <% if (back !== '/crm/personal/promises/feedback') { %>
+    <p><a href="/crm/personal/promises/feedback">Review feedback and dismissals</a></p>
+  <% } %>
+</details>

@@ -1,5 +1,7 @@
 <%- include('_top') %>
-<div class="greeting"><div><h1>Promises</h1><p class="subline">Actions and requests from messages, meetings and notes. A chase task reminds you to follow up with the person doing the work.</p></div></div>
+<div class="greeting"><div><h1>Promises</h1><p class="subline">Actions and requests from messages, meetings and notes. A chase task reminds you to follow up with the person doing the work.</p></div>
+  <% if (space === 'personal') { %><a class="btn small" href="/crm/personal/promises/feedback">Feedback and dismissals</a><% } %>
+</div>
 <section class="grid first">
   <div class="panel s6"><div class="panel-head"><h2>For you</h2><span class="chip"><%= ledger.mine.length %> open</span></div>
     <%- include('_promises', { list: ledger.mine, back: `/crm/${space}/promises`, none: 'No open actions for you.' }) %></div>

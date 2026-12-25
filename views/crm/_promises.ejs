@@ -38,6 +38,9 @@
       <%- act('dismiss', p.is_request ? 'No longer needed' : p.task_id ? 'Not a promise' : (owedToMe ? 'Not a promise' : 'Not a task'), false) %>
       <% } %>
     </div>
+    <% const item = locals.feedback?.byId?.get(p.atom_id); if (item) { %>
+      <%- include('_promise-feedback', { item, back, showQuote: !!p.looks_done_source_id }) %>
+    <% } %>
   </div>
 <% } %>
 <% if (g.job) { %></div></div><% } %><% } %>

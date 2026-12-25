@@ -18,6 +18,7 @@ const atoms = require('../lib/crm/atoms');
 const orgs = require('../lib/crm/orgs');
 const tasks = require('../lib/crm/tasks');
 const promises = require('../lib/crm/promises');
+const feedback = require('../lib/crm/promise-feedback');
 const speakerCorrection = require('../lib/crm/speaker-correction');
 const wispr = require('../lib/crm/wispr');
 const calendar = require('../lib/crm/calendar');
@@ -386,7 +387,7 @@ router.post('/crm/whatsapp/:action(pause|resume)', requireSameOrigin, writeLimit
 router.get('/crm/:space', spaceParam, (req, res) => {
   const space = req.params.space;
   const data = views.today(space);
-  res.render('crm/today', { page: 'today', data, greeting: views.greeting(), title: space === 'work' ? 'Work' : 'Personal' });
+  res.render('crm/today', { page: 'today', data, feedback: feedback.forLedger(space, data.ledger), greeting: views.greeting(), title: space === 'work' ? 'Work' : 'Personal' });
 });
 
 router.get('/crm/:space/people', spaceParam, (req, res) => {
@@ -602,7 +603,14 @@ router.post('/crm/:space/sources/:id/retry', spaceParam, requireSameOrigin, writ
 });
 
 router.get('/crm/:space/promises', spaceParam, (req, res) => {
-  res.render('crm/promises', { page: 'today', ledger: promises.ledger(req.params.space), closed: promises.closed(req.params.space), title: 'Promises' });
+  const { space } = req.params;
+  const ledger = promises.ledger(space);
+  res.render('crm/promises', { page: 'today', ledger, closed: promises.closed(space), feedback: feedback.forLedger(space, ledger), title: 'Promises' });
+});
+
+router.get('/crm/:space/promises/feedback', spaceParam, (req, res) => {
+  if (req.params.space !== 'personal') return res.status(404).send('Not found');
+  res.render('crm/promise-feedback', { page: 'today', feedback: feedback.history(), title: 'Promise feedback' });
 });
 
 router.post('/crm/:space/promises/:atomId/:action', spaceParam, requireSameOrigin, writeLimiter, (req, res) => {
@@ -611,7 +619,12 @@ router.post('/crm/:space/promises/:atomId/:action', spaceParam, requireSameOrigi
   try {
     const p = promises.get(atomId);
     if (!p || p.space !== space) return res.status(404).send('Not found');
-    if (action === 'task') { promises.makeTask(atomId); msg = 'Task created. It reaches Google at the next sync.'; }
+    if (action === 'feedback' && space === 'personal') {
+      const { sourceId, reason, previous } = req.body;
+      feedback.record({ space, atomId, sourceId, reason, previous });
+      msg = reason === 'undo' ? 'Feedback removed' : 'Feedback saved';
+    }
+    else if (action === 'task') { promises.makeTask(atomId); msg = 'Task created. It reaches Google at the next sync.'; }
     else if (action === 'kept') { promises.close(atomId, 'kept', 'douglas'); msg = 'Marked as done'; }
     else if (action === 'dismiss') { promises.close(atomId, 'dismissed', 'douglas'); msg = 'Taken off the list'; }
     else if (action === 'notdone' || action === 'confirm') {
