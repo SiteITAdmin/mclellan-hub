@@ -420,3 +420,187 @@ test('a weekend news recap leaves Friday evidence eligible for Monday actions wi
     VALUES ('reviewed', 'personal', ?, 'daily', 'auto', 'failed', ?, ?, ?)`).run(MON, at(MON, 7), at(MON, 7, 30), narrative.QUIET);
   assert.equal(narrative.packet('personal', at('2026-11-24', 7, 30)).quiet, true, 'evidence already reviewed quietly is not checked again');
 });
+
+test('prepare today for Monday when Friday is full, without exposing the other diary or inventing a deadline', () => {
+  const d = db.crm(), t = at(THU, 7);
+  d.prepare("INSERT INTO job_runs (name, last_ok) VALUES ('calendar_sync', ?)").run(t);
+  d.prepare(`INSERT INTO calendar_events (id,calendar_id,space,title,start_at,end_at)
+    VALUES ('busy','one','personal','Private visit',?,?), ('go','two','work','Migration',?,?)`)
+    .run(at(FRI, 8), at(FRI, 16), at(MON, 8), at(MON, 9));
+  const { payload, refs, quiet } = narrative.packet('work', t);
+  assert.equal(quiet, false);
+  assert.equal(payload.only_if_action_needed, true);
+  assert.doesNotMatch(JSON.stringify(payload), /Private visit/);
+  const target = payload.checks.prepare[0];
+  assert.equal(target.title, 'Migration');
+  assert.equal(target.last_planning_day_today_for_minutes, 15);
+  const action = { evidence: target.key, what: 'Check the migration plan', recommendation: 'Today is the last gap before Monday.',
+    constraint: 'calendar', deadline: THU, deadline_confirmed: true };
+  const draft = workPart({ needs_you: [action, action] });
+  const result = narrative.validate(draft, refs, 'work');
+  assert.equal(result.needs_you.length, 1);
+  const out = narrative.compose({ work: result }, t);
+  assert.match(out.text, /Planning hours: .*\/crm\/work\/calendar/);
+  assert.doesNotMatch(out.text, /Due Thu|Suggested by/);
+  assert.equal(narrative.validate({ needs_you: [] }, refs, 'work'), null);
+  assert.equal(narrative.validate({ needs_you: [{ ...action, constraint: 'W56' }] }, refs, 'work'), null);
+  assert.equal(narrative.packet('work', t + 1900).quiet, true, 'stale calendar');
+  d.prepare("UPDATE calendar_events SET busy=0 WHERE id='busy'").run();
+  assert.equal(narrative.packet('work', t).quiet, true, 'Friday is available again');
+  d.prepare("UPDATE calendar_events SET event_status='cancelled' WHERE id='go'").run();
+  assert.deepEqual(narrative.packet('work', t).payload.checks.prepare, []);
+});
+
+test('Personal viewing needs independent evidence to act early and disappears when superseded', () => {
+  const t = at(THU, 7), d = db.crm();
+  seedActivity('personal', t);
+  d.prepare(`INSERT INTO house_events (id,kind,title,status,day,time,occurred_at,updated_at)
+    VALUES ('house1','viewing','Willow Avenue','confirmed',?,'11:00',?,?)`).run(SAT, t, t);
+  d.prepare("UPDATE tasks SET title='Obtain proof of funds' WHERE id='open-personal'").run();
+  const { payload, refs } = narrative.packet('personal', t);
+  const v = payload.checks.prepare.find(a => a.title === 'Willow Avenue');
+  assert.ok(v);
+  const action = { evidence: v.key, what: 'Request proof of funds', recommendation: 'Check today for Saturday.' };
+  const part = constraint => narrative.validate(personalPart({ needs_you: [{ ...action, constraint }] }), refs, 'personal');
+  assert.equal(part('calendar').needs_you.length, 0);
+  assert.equal(part('T1').needs_you[0].support.path, '/crm/personal/tasks/open-personal');
+  assert.equal(narrative.packet('work', t).payload.checks.prepare.some(a => a.title === v.title), false);
+  d.prepare('UPDATE house_events SET superseded_at=?').run(t);
+  assert.equal(narrative.packet('personal', t).payload.checks.prepare.some(a => a.title === v.title), false);
+  assert.equal(narrative.packet('personal', at(SAT, 7)).payload.checks, undefined);
+});
+
+function changeExample(t) {
+  const d = db.crm();
+  const who = identity.createPerson({ space: 'work', name: 'Pat West' });
+  identity.linkIdentifier(who.id, 'email', 'pat@example.org');
+  identity.linkIdentifier(who.id, 'email', 'west@example.org');
+  function email(text, when, email, direction = 'out') {
+    const s = sources.admitSource({ space: 'work', kind: 'email', origin: 'outlook', externalId: 'message' + (++seq),
+      occurredAt: when, direction, title: 'Rollout', text, participants: [{ role: direction === 'out' ? 'to' : 'from', email }] }).source;
+    d.prepare("UPDATE sources SET atomise_status='done' WHERE id=?").run(s.id);
+    return s;
+  }
+  const old = email('Teams launches on 23 November.', t - 10 * DAY, 'pat@example.org');
+  const next = email('Teams launch moved to 26 November.', t - DAY, 'team@example.org', 'in');
+  function record(s, previous) {
+    atoms.applyAtoms(s.id, [{ kind: 'decision', statement: s.text, quote: s.text, confidence: 'high', supersedes: previous }], previous ? [previous] : []);
+    return d.prepare('SELECT atom_id FROM atom_sources WHERE source_id=?').get(s.id).atom_id;
+  }
+  const first = record(old);
+  const current = record(next, first);
+  return { old, next, email, current, record };
+}
+
+test('changed plans use the actual previous recipient, verified words and later same-person exchanges', () => {
+  const t = at(THU, 7), d = db.crm();
+  const { old, next, email, current } = changeExample(t);
+  email('I will let Pat know.', t - 300, 'team@example.org', 'in');
+  const mail = email('Is it still the 23rd?', t - 100, 'west@example.org', 'in');
+  const { payload, refs } = narrative.packet('work', t);
+  assert.equal(payload.checks.verify_update.length, 1);
+  const gap = payload.checks.verify_update[0];
+  assert.equal(gap.recipient, 'Pat West');
+  assert.equal(gap.previously_sent, old.text);
+  assert.equal(gap.change_quote, next.text);
+  assert.deepEqual(gap.recent_exchange_sample.map(m => m.words), [mail.text]);
+  assert.deepEqual(narrative.packet('personal', t).payload.checks.verify_update, []);
+  const body = narrative.validate(workPart({ needs_you: [{ evidence: gap.key, what: 'Nobody told Pat', recommendation: 'Nobody told Pat' }] }), refs, 'work');
+  const out = narrative.compose({ work: body }, t);
+  assert.match(out.text, /Check whether Pat West has the update/);
+  assert.doesNotMatch(out.text, /Nobody told/);
+  assert.ok(out.text.includes(next.text));
+  for (const s of [old, next]) for (const content of [out.text, out.html]) assert.ok(content.includes('/crm/work/sources/' + s.id));
+  const gaps = () => narrative.packet('work', t).payload.checks.verify_update;
+  d.prepare("UPDATE sources SET atomise_status='held' WHERE id=?").run(next.id);
+  assert.deepEqual(gaps(), []);
+  d.prepare("UPDATE sources SET atomise_status='done' WHERE id=?").run(next.id);
+  d.prepare("UPDATE sources SET text=? WHERE id=?").run('FYI\n-----Original Message-----\n' + old.text, old.id);
+  assert.deepEqual(gaps(), [], 'forwarded history is not a communication');
+  d.prepare("UPDATE sources SET text=? WHERE id=?").run(old.text, old.id);
+  assert.equal(gaps().length, 1);
+  const ack = email('Thanks, I have moved training to 26 November.', t - 50, 'west@example.org', 'in');
+  d.prepare('INSERT INTO atom_sources (source_id,atom_id,quote,quote_verified) VALUES (?,?,?,1)').run(ack.id, current, ack.text);
+  assert.deepEqual(gaps(), [], 'verified acknowledgement from the same person via an alias');
+});
+
+test('only checks actually included in the delivered email are retired', async () => {
+  const jobs = fakeJobs(), t = at(THU, 7), { mail, sent } = fakeMailer();
+  changeExample(t);
+  const row = narrative.start('work', { jobs, t });
+  const gap = JSON.parse(jobs.last().payload.userPrompt).checks.verify_update[0];
+  jobs.complete(row.job_id, workPart({ needs_you: [{ evidence: gap.key }] }));
+  assert.ok(narrative.collect(jobs, t + 1).done);
+  assert.equal(narrative.packet('work', t + DAY).payload.checks.verify_update.length, 1);
+  await narrative.send(at(THU, 7, 30), mail, ['work']);
+  assert.match(sent[0].text, /Check whether Pat West/);
+  assert.deepEqual(narrative.packet('work', t + DAY).payload.checks.verify_update, []);
+});
+
+test('a recipient reply after drafting withdraws the check before delivery, preserving other news', async () => {
+  const jobs = fakeJobs(), t = at(THU, 7), { mail, sent } = fakeMailer();
+  const { email, current } = changeExample(t);
+  const row = narrative.start('work', { jobs, t });
+  const gap = JSON.parse(jobs.last().payload.userPrompt).checks.verify_update[0];
+  jobs.complete(row.job_id, workPart({ subject_hook: 'Check the date with Pat', needs_you: [{ evidence: gap.key }] }));
+  assert.ok(narrative.collect(jobs, t + 1).done);
+  const reply = email('Confirmed Teams launch on 26 November.', t + 1200, 'pat@example.org', 'in');
+  db.crm().prepare('INSERT INTO atom_sources (source_id,atom_id,quote,quote_verified) VALUES (?,?,?,1)').run(reply.id, current, reply.text);
+  await narrative.send(at(THU, 7, 30), mail, ['work']);
+  assert.doesNotMatch(sent[0].text + sent[0].subject + sent[0].html, /Pat|Needs you/);
+  assert.match(sent[0].text, /F3/);
+  assert.deepEqual(JSON.parse(narrative.get('work', THU).body_json).delivered_checks, []);
+});
+
+test('a confirmed task takes priority over an early check and a displaced check remains eligible', async () => {
+  const jobs = fakeJobs(), t = at(THU, 7), { mail, sent } = fakeMailer();
+  changeExample(t);
+  const row = narrative.start('work', { jobs, t });
+  const gap = JSON.parse(jobs.last().payload.userPrompt).checks.verify_update[0];
+  jobs.complete(row.job_id, workPart({ needs_you: [{ evidence: gap.key }] }));
+  narrative.collect(jobs, t + 1);
+  seedActivity('personal', t);
+  const personal = narrative.start('personal', { jobs, t });
+  const urgent = personalPart().needs_you[0];
+  jobs.complete(personal.job_id, personalPart({ needs_you: ['One', 'Two', 'Three'].map(what => ({ ...urgent, what })) }));
+  narrative.collect(jobs, t + 2);
+  await narrative.send(at(THU, 7, 30), mail, ['personal', 'work']);
+  assert.doesNotMatch(sent[0].text, /Check whether Pat/);
+  const tomorrow = narrative.packet('work', t + DAY);
+  assert.equal(tomorrow.payload.checks.verify_update.length, 1);
+  assert.doesNotMatch(tomorrow.payload.last_email.text, /Check whether Pat/);
+});
+
+test('a changed commitment follows intermediate revisions, and verified sent mail resolves only its recipient', () => {
+  const t = at(THU, 7);
+  const { old, email, record, current } = changeExample(t);
+  const d = db.crm();
+  const cc = identity.createPerson({ space: 'work', name: 'Sam Green' });
+  identity.linkIdentifier(cc.id, 'email', 'sam@example.org');
+  d.prepare("INSERT INTO source_addresses (source_id,kind,value,role) VALUES (?,'email','sam@example.org','cc')").run(old.id);
+  const last = email('Teams launch moved again to 28 November.', t - 500, 'team@example.org', 'in');
+  const latest = record(last, current);
+  const sent = email(last.text, t - 100, 'pat@example.org');
+  d.prepare('INSERT INTO atom_sources (source_id,atom_id,quote,quote_verified) VALUES (?,?,?,1)').run(sent.id, latest, sent.text);
+  const gaps = narrative.packet('work', t).payload.checks.verify_update;
+  assert.deepEqual(gaps.map(g => [g.recipient, g.previously_sent, g.current]), [['Sam Green', old.text, last.text]]);
+});
+
+test('the last gap respects task length, pinned work, start dates, completion and the seven-day limit', () => {
+  const d = db.crm(), t = at(THU, 7);
+  d.prepare("INSERT INTO job_runs (name, last_ok) VALUES ('calendar_sync', ?)").run(t);
+  const task = d.prepare("INSERT INTO tasks (id, space, title, origin, minutes, due, start_date) VALUES (?, 'work', ?, 'manual', ?, ?, ?)");
+  task.run('large', 'Large', 60, MON, null);
+  task.run('small', 'Small', 15, MON, null);
+  task.run('later', 'Later', 30, MON, FRI);
+  task.run('distant', 'Distant', 30, '2026-11-27', null);
+  task.run('held', 'Pinned', 30, MON, null);
+  d.prepare(`INSERT INTO plan_blocks (id,task_id,space,start_at,end_at,pinned) VALUES ('pin','held','work',?,?,1)`)
+    .run(at(MON, 8), at(MON, 8, 30));
+  d.prepare(`INSERT INTO calendar_events (id,calendar_id,space,title,start_at,end_at) VALUES
+    ('f','two','personal','Friday',?,?), ('m','two','personal','Monday',?,?)`).run(at(FRI, 8), at(FRI, 16), at(MON, 9), at(MON, 16));
+  const targets = () => narrative.packet('work', t).payload.checks.prepare.map(x => [x.title, x.last_planning_day_today_for_minutes]);
+  assert.deepEqual(targets(), [['Large', 60], ['Small', undefined]]);
+  d.prepare("UPDATE tasks SET status='completed' WHERE id='large'").run();
+  assert.deepEqual(targets(), [['Small', undefined]]);
+});
