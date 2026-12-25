@@ -46,15 +46,14 @@
   <% } %>
 
   <% if (s.urgent.looksDone.length) { %>
-  <h3 class="group-label">Promises that look done (<%= s.urgent.looksDone.length %>)</h3>
+  <h3 class="group-label">Possibly answered or done (<%= s.urgent.looksDone.length %>)</h3>
   <div class="promise-list" style="margin-bottom:14px">
     <% for (const p of s.urgent.looksDone) { %>
       <div class="promise" data-async-row>
         <div class="what"><span class="pill space-<%= p.space %>"><%= spaceName(p.space) %></span> <%= p.action %></div>
-        <div class="looks-done"><strong>Looks done:</strong> “<%= p.looks_done_quote %>” <a href="/crm/<%= p.space %>/sources/<%= p.looks_done_source_id %>">Read email</a></div>
+        <div class="looks-done"><strong><%= p.is_request ? 'Answered?' : 'Done?' %></strong> “<%= p.looks_done_quote %>” <a href="/crm/<%= p.space %>/sources/<%= p.looks_done_source_id %>">Read the source</a><% if (p.task_id) { %> Confirming also completes the linked task.<% } %></div>
         <div class="acts">
-          <form method="post" action="/crm/<%= p.space %>/promises/<%= p.atom_id %>/confirm" data-async="remove"><input type="hidden" name="back" value="/crm/inbox"><button class="btn small primary">Yes, it's done</button></form>
-          <form method="post" action="/crm/<%= p.space %>/promises/<%= p.atom_id %>/notdone" data-async="remove"><input type="hidden" name="back" value="/crm/inbox"><button class="btn small">Not done yet</button></form>
+          <%- include('_evidence-actions', { p, space: p.space, back: '/crm/inbox' }) %>
         </div>
       </div>
     <% } %>

@@ -33,6 +33,8 @@
       <span class="turn-pos"><span data-turn-pos><%= i + 1 %></span> of <span data-turn-of><%= n %></span></span>
     </div>
     <h2 class="turn-title"><%= it.title %></h2>
+    <% if (it.original) { %><p class="turn-detail"><a href="<%= it.original.href %>">Original wording</a> · “<%= it.original.quote %>”</p><% } %>
+    <% if (it.evidenceLabel) { %><strong><%= it.evidenceLabel %></strong><% } %>
     <% if (it.quote) { %><blockquote class="turn-quote">“<%= it.quote %>”</blockquote><% } %>
     <% if (it.detail) { %><p class="turn-detail"><%= it.detail %></p><% } %>
     <% if (it.link) { %><p class="turn-detail"><a href="<%= it.link.href %>"><%= it.link.label %></a></p><% } %>

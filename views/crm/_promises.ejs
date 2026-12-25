@@ -17,7 +17,7 @@
       <% } else { %><%= p.action.charAt(0).toUpperCase() + p.action.slice(1) %><% } %>
     </div>
     <% if (p.review) { %><div class="looks-done"><strong>Check the source.</strong> <%= p.review %></div><% } %>
-    <% if (p.looks_done_source_id) { %><div class="looks-done"><strong>Looks done:</strong> “<%= p.looks_done_quote %>” <a href="/crm/<%= space %>/sources/<%= p.looks_done_source_id %>">Read the email</a></div>
+    <% if (p.looks_done_source_id) { %><div class="looks-done"><strong><%= p.is_request ? 'Answered?' : 'Done?' %></strong> “<%= p.looks_done_quote %>” <a href="/crm/<%= space %>/sources/<%= p.looks_done_source_id %>">Read the source</a><% if (p.task_id) { %> Confirming also completes the linked task.<% } %></div>
     <% } else if (p.quote) { %><div class="quote"><% if (p.quote_by) { %><strong><%= p.quote_by === 'out' ? 'You wrote' : p.quote_by === 'in' ? 'Incoming message' : 'Follow-up you accepted' %></strong> <% } %>“<%= p.quote %>”</div><% } %>
     <%- include('_help-line', { h: p.help, taskId: p.task_id }) %>
     <div class="meta">
@@ -30,7 +30,8 @@
     </div>
     <div class="acts">
       <% const act = (name, label, primary) => `<form method="post" action="/crm/${space}/promises/${p.atom_id}/${name}" data-async="${name === 'task' ? 'reload' : 'remove'}"><input type="hidden" name="back" value="${back}"><button class="btn small ${primary ? 'primary' : ''}">${label}</button></form>`; %>
-      <% if (p.looks_done_source_id) { %><%- act('confirm', "Yes, it's done", true) %><%- act('notdone', 'Not done yet', false) %>
+      <% if (p.looks_done_source_id) { %>
+        <%- include('_evidence-actions', { p, space, back }) %>
       <% } else { %>
       <% if (!owedToMe && !p.task_id) { %><%- act('task', 'Create task', true) %><% } %>
       <%- act('kept', owedToMe ? 'They did it' : 'Done', false) %>

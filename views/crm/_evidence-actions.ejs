@@ -1,0 +1,7 @@
+<% for (const [action, label] of [['confirm', p.is_request ? 'Yes, answered' : "Yes, it's done"], ['notdone', 'Keep open']]) { %>
+  <form method="post" action="/crm/<%= space %>/promises/<%= p.atom_id %>/<%= action %>" data-async="<%= action === 'notdone' && back !== '/crm/inbox' ? 'reload' : 'remove' %>">
+    <input type="hidden" name="sourceId" value="<%= p.looks_done_source_id %>">
+    <input type="hidden" name="back" value="<%= back %>">
+    <button class="btn small <%= action === 'confirm' ? 'primary' : '' %>"><%= label %></button>
+  </form>
+<% } %>

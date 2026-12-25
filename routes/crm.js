@@ -614,8 +614,10 @@ router.post('/crm/:space/promises/:atomId/:action', spaceParam, requireSameOrigi
     if (action === 'task') { promises.makeTask(atomId); msg = 'Task created. It reaches Google at the next sync.'; }
     else if (action === 'kept') { promises.close(atomId, 'kept', 'douglas'); msg = 'Marked as done'; }
     else if (action === 'dismiss') { promises.close(atomId, 'dismissed', 'douglas'); msg = 'Taken off the list'; }
-    else if (action === 'notdone') { promises.notDone(atomId); msg = "Kept open. That email won't be raised again."; }
-    else if (action === 'confirm') { promises.close(atomId, 'kept', p.looks_done_source_id ? `source:${p.looks_done_source_id}` : 'douglas'); msg = 'Marked as done'; }
+    else if (action === 'notdone' || action === 'confirm') {
+      promises.decideEvidence(atomId, String(req.body.sourceId || ''), action === 'confirm');
+      msg = action === 'confirm' ? 'Marked as done' : "Kept open. That source won't be suggested again for this item.";
+    }
     else if (action === 'reopen') { promises.reopen(atomId); msg = 'Back on the list'; }
     else return res.status(404).send('Not found');
     if (wantsJson(req)) return res.json({ ok: true, message: msg });
