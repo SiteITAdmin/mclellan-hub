@@ -91,6 +91,13 @@ All three live calls were queued through `crm_report` on the production queue. T
 
 These three synthetic cases do not measure live performance on `gpt-6.2-sol` or omissions across noisy real correspondence. Run `HUB_DISABLE_JOBS=1 node scripts/digest-check-trial.js --score < docs/digest-check-trial-2026-12-25.jsonl` to replay both drafting validation and delivery-time withdrawal offline. Saved receipts were verified against the production queue prompt and output hashes before removing job and worker identifiers. Use `--packets` for offline inspection and `--live` on the queue host for three fresh worker calls.
 
+## Morning check audit trail and verifiable meeting prep repair
+
+Two supporting mechanisms are now implemented from the further work plan below:
+
+- **Short-lived morning check audit (`digest_check_audit` in `lib/crm/digest-narrative.js`):** Keeps a 30-day per-space record of every morning check candidate (`prepare` and `verify_update`), its SHA-256 `evidence_version`, prompt version, model, selection or validation rejection/omission reason, and final delivery outcome (`delivered`, `withdrawn_changed`, `displaced`, or `not_sent`). It copies no message or event bodies, keeps Work and Personal strictly separate, and is never ingested as facts.
+- **Verifiable meeting prep repair (`meeting_prep_repairs` in `lib/crm/meetings.js`):** When a finished meeting prep still cites a superseded or otherwise stale fact, `meetings.enqueueNext()` confirms the packet fingerprint changed, regenerates just that prep once within the existing single-job `crm_atomise_tick` slot (or clears it without a model job if no active facts remain), verifies that the regenerated lines cite active readable same-space evidence including any active replacement fact, and records `before_refs`, `stale_refs`, `replacements` and `after_refs` for 30 days per space. If verification or the model job fails, regeneration stops after that one attempt and surfaces the unresolved issue in Today (`meetings.health()`).
+
 ## Further work
 
 Start with one mistake that has a clear correction. Douglas reopens a promise the Hub closed from a message. The Hub already records the rejected source in `promises.not_done_sources` and avoids using it to close that promise again. The opportunity is to find similar mistakes elsewhere without undoing good decisions.

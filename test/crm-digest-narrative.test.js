@@ -604,3 +604,98 @@ test('the last gap respects task length, pinned work, start dates, completion an
   d.prepare("UPDATE tasks SET status='completed' WHERE id='large'").run();
   assert.deepEqual(targets(), [['Small', undefined]]);
 });
+
+test('morning check audit records selection, omission, validation rejection, withdrawal, displacement and 30-day expiry per space', async () => {
+  const d = db.crm(), t = at(THU, 7);
+  d.prepare("INSERT INTO job_runs (name, last_ok) VALUES ('calendar_sync', ?)").run(t);
+  // Two Work prepare candidates (A1 last-today, A2 not last-today) and one verify_update candidate (G1).
+  d.prepare(`INSERT INTO calendar_events (id,calendar_id,space,title,start_at,end_at) VALUES
+    ('fri-busy','one','personal','Private Friday',?,?),
+    ('mon-go','two','work','Monday board prep',?,?),
+    ('tue-later','two','work','Tuesday sync',?,?)`)
+    .run(at(FRI, 8), at(FRI, 16), at(MON, 8), at(MON, 9), at('2026-11-24', 10), at('2026-11-24', 11));
+  changeExample(t);
+
+  // Attempt 1 fails -> recorded as failed/not_sent; attempt 2 selects G1, rejects A2 (bad calendar constraint), omits A1.
+  const jobs = fakeJobs(), { mail } = fakeMailer();
+  const row = narrative.start('work', { jobs, t });
+  const userPrompt = JSON.parse(jobs.last().payload.userPrompt);
+  const a1 = userPrompt.checks.prepare.find(x => x.title === 'Monday board prep');
+  const a2 = userPrompt.checks.prepare.find(x => x.title === 'Tuesday sync');
+  const g1 = userPrompt.checks.verify_update[0];
+  assert.ok(a1 && a2 && g1);
+  jobs.fail(row.job_id, 'temporary timeout');
+  narrative.collect(jobs, t + 1);
+  const retryRow = narrative.get('work', THU);
+  assert.equal(retryRow.attempts, 2);
+  jobs.complete(retryRow.job_id, workPart({
+    needs_you: [
+      { evidence: a2.key, constraint: 'calendar', what: 'Prep early', recommendation: 'Wrongly claims calendar constraint.' },
+      { evidence: g1.key },
+    ],
+  }));
+  narrative.collect(jobs, t + 2);
+  await narrative.send(at(THU, 7, 30), mail, ['work']);
+
+  const workAudit = narrative.checkAudit('work', { days: 14, t: at(THU, 8) });
+  assert.deepEqual(narrative.checkAudit('personal', { days: 14, t: at(THU, 8) }), [], 'spaces stay strictly separate');
+  const a1Row = workAudit.find(r => r.attempt === 2 && r.candidate_key === a1.key);
+  const a2Row = workAudit.find(r => r.attempt === 2 && r.candidate_key === a2.key);
+  const g1Row = workAudit.find(r => r.attempt === 2 && r.candidate_key === g1.key);
+  const attempt1 = workAudit.filter(r => r.attempt === 1);
+  assert.equal(attempt1.length, 3);
+  assert.ok(attempt1.every(r => r.selection === 'failed' && r.delivery === 'not_sent'));
+  assert.equal(a1Row.selection, 'omitted');
+  assert.equal(a1Row.delivery, 'not_sent');
+  assert.equal(a2Row.selection, 'rejected_invalid');
+  assert.match(a2Row.selection_reason, /calendar constraint/);
+  assert.equal(g1Row.selection, 'selected');
+  assert.equal(g1Row.delivery, 'delivered');
+  assert.equal(g1Row.prompt_version, narrative.VERSION);
+  assert.match(g1Row.evidence_version, /^[a-f0-9]{64}$/);
+  assert.match(g1Row.model, /claude\/opus/);
+  assert.doesNotMatch(JSON.stringify(workAudit), /Teams launch|Private Friday|Monday board prep/, 'audit copies no message or event text');
+
+  // Verify withdrawn_changed and displaced outcomes on a second day (Friday).
+  const friT = at(FRI, 7);
+  d.prepare("UPDATE job_runs SET last_ok = ? WHERE name = 'calendar_sync'").run(friT);
+  const friJobs = fakeJobs();
+  const friWork = narrative.start('work', { jobs: friJobs, t: friT });
+  const friPrompt = JSON.parse(friJobs.last().payload.userPrompt);
+  const friA = friPrompt.checks.prepare.find(x => x.title === 'Monday board prep');
+  const friA2 = friPrompt.checks.prepare.find(x => x.title === 'Tuesday sync');
+  assert.ok(friA && friA2);
+  // Seed a task so A2 can be validly selected via dependency constraint while A1 is withdrawn via cancellation.
+  seedActivity('work', friT);
+  const friWork2 = narrative.start('work', { jobs: friJobs, t: friT + 1 });
+  const friP2 = JSON.parse(friJobs.last().payload.userPrompt);
+  const cand1 = friP2.checks.prepare.find(x => x.title === 'Monday board prep');
+  const cand2 = friP2.checks.prepare.find(x => x.title === 'Tuesday sync');
+  friJobs.complete(friWork2.job_id, workPart({
+    needs_you: [
+      { evidence: cand1.key, constraint: 'T1', what: 'Prep Monday board', recommendation: 'Check open task first.' },
+      { evidence: cand2.key, constraint: 'T1', what: 'Prep Tuesday sync', recommendation: 'Check open task first.' },
+    ],
+  }));
+  narrative.collect(friJobs, friT + 2);
+  // Cancel Monday event so cand1 is withdrawn; fill Personal with 3 confirmed urgent items so cand2 is displaced.
+  d.prepare("UPDATE calendar_events SET event_status='cancelled' WHERE id='mon-go'").run();
+  seedActivity('personal', friT);
+  const friPers = narrative.start('personal', { jobs: friJobs, t: friT + 3 });
+  const urgent = { ...personalPart().needs_you[0], deadline: FRI };
+  friJobs.complete(friPers.job_id, personalPart({ needs_you: ['One', 'Two', 'Three'].map(what => ({ ...urgent, what })) }));
+  narrative.collect(friJobs, friT + 4);
+  await narrative.send(at(FRI, 7, 30), fakeMailer().mail, ['personal', 'work']);
+
+  const friAudit = narrative.checkAudit('work', { days: 14, t: at(FRI, 8) }).filter(r => r.day === FRI);
+  const withdrawn = friAudit.find(r => r.check_id.startsWith('event:mon-go:'));
+  const displaced = friAudit.find(r => r.check_id.startsWith('event:tue-later:'));
+  assert.equal(withdrawn.delivery, 'withdrawn_changed');
+  assert.match(withdrawn.delivery_reason, /changed before delivery/);
+  assert.equal(displaced.delivery, 'displaced');
+  assert.match(displaced.delivery_reason, /displaced/);
+
+  // Short-lived audit rows older than 30 days are pruned on daily tick.
+  await narrative.tick({ jobs: fakeJobs(), t: at('2026-12-25', 6) });
+  assert.equal(d.prepare('SELECT COUNT(*) AS n FROM digest_check_audit WHERE day <= ?').get(FRI).n, 0);
+});

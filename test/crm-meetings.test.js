@@ -104,3 +104,138 @@ test('the Meetings page gives every meeting a title, keeps finished tasks in the
   delete process.env.KRISP_WEBHOOK_SECRET;assert.match(await page(),/Krisp intake is not configured[^]*See the connections below/);
  }finally{server.close();}
 });
+
+test('verifiable meeting prep repair regenerates once on a superseded fact, checks current citations and records before/after refs', () => {
+  const f = fixture();
+  const c = db.crm();
+  let job = { status: 'pending' };
+  const queued = [];
+  const jobs = { enqueue: q => { queued.push(q); return { jobId: `job-${queued.length}` }; }, getJob: () => job };
+
+  // Build initial prep citing f.fact.
+  assert.equal(m.enqueueNext(jobs, T), true);
+  job = { status: 'completed', result: { output: JSON.stringify({ lines: [{ text: 'Jane is reviewing Purview licensing.', facts: [f.fact.id] }] }) } };
+  m.collect(jobs, T + 5);
+  assert.equal(m.today('work', T + 5)[0].lines.length, 1);
+  assert.equal(m.repairs('work').length, 0);
+
+  // Supersede f.fact with a new source-backed decision f2.
+  const s2 = sources.admitSource({
+    space: 'work', kind: 'email', origin: 'test', externalId: 's2', title: 'Updated decision',
+    text: 'Jane Whelan confirmed Purview licensing is approved for Q1.', occurredAt: T - 3600,
+  }).source;
+  atoms.applyAtoms(s2.id, [{
+    statement: 'Jane Whelan confirmed Purview licensing is approved for Q1.',
+    kind: 'decision', quote: 'Jane Whelan confirmed Purview licensing is approved for Q1.',
+    people: ['Jane Whelan'], topics: ['Purview'], confidence: 'high', supersedes: f.fact.id,
+  }], [f.fact.id]);
+  const f2 = c.prepare("SELECT * FROM atoms WHERE status = 'active' AND id != ?").get(f.fact.id);
+  assert.ok(f2);
+  // Stale line disappears immediately before regeneration finishes.
+  assert.equal(m.today('work', T + 10)[0].lines.length, 0);
+
+  // Confirm inputs changed, regenerate once, verify current citation, record before/after refs.
+  job = { status: 'pending' };
+  assert.equal(m.enqueueNext(jobs, T + 15), true);
+  assert.equal(queued.length, 2);
+  assert.equal(m.enqueueNext(jobs, T + 16), false, 'respects single in-flight meeting prep job limit');
+  job = { status: 'completed', result: { output: JSON.stringify({ lines: [{ text: 'Purview licensing is approved for Q1.', facts: [f2.id] }] }) } };
+  m.collect(jobs, T + 20);
+
+  const shown = m.today('work', T + 20)[0];
+  assert.equal(shown.status, 'done');
+  assert.equal(shown.lines.length, 1);
+  assert.equal(shown.lines[0].sources[0].id, s2.id);
+  assert.deepEqual(m.health('work', T + 20), []);
+  const reps = m.repairs('work');
+  assert.equal(reps.length, 1);
+  assert.equal(reps[0].status, 'verified');
+  assert.equal(reps[0].reason, 'superseded_fact');
+  assert.deepEqual(reps[0].before_refs, [f.fact.id]);
+  assert.deepEqual(reps[0].stale_refs, [f.fact.id]);
+  assert.deepEqual(reps[0].replacements, [f2.id]);
+  assert.deepEqual(reps[0].after_refs, [f2.id]);
+  assert.notEqual(reps[0].before_fingerprint, reps[0].after_fingerprint);
+  assert.deepEqual(m.repairs('personal'), [], 'repair history stays per-space');
+  assert.equal(m.enqueueNext(jobs, T + 25), false);
+});
+
+test('a meeting prep repair that fails verification stops after one try and surfaces in Today', () => {
+  const f = fixture();
+  const c = db.crm();
+  let job = { status: 'pending' };
+  const queued = [];
+  const jobs = { enqueue: q => { queued.push(q); return { jobId: `job-${queued.length}` }; }, getJob: () => job };
+
+  // Add an unrelated active fact so we can test omitting the direct replacement.
+  const otherSrc = sources.admitSource({
+    space: 'work', kind: 'note', origin: 'test', externalId: 's-other', title: 'Office note',
+    text: 'Jane Whelan prefers morning meetings.', occurredAt: T - 7200,
+  }).source;
+  atoms.applyAtoms(otherSrc.id, [{
+    statement: 'Jane Whelan prefers morning meetings.', kind: 'fact',
+    quote: 'Jane Whelan prefers morning meetings.', people: ['Jane Whelan'], confidence: 'high',
+  }]);
+  const otherFact = c.prepare('SELECT * FROM atoms WHERE id != ?').get(f.fact.id);
+
+  assert.equal(m.enqueueNext(jobs, T), true);
+  job = { status: 'completed', result: { output: JSON.stringify({ lines: [{ text: 'Jane is reviewing Purview licensing.', facts: [f.fact.id] }] }) } };
+  m.collect(jobs, T + 5);
+
+  const s2 = sources.admitSource({
+    space: 'work', kind: 'email', origin: 'test', externalId: 's2', title: 'Updated decision',
+    text: 'Jane Whelan paused Purview licensing until Q2.', occurredAt: T - 1800,
+  }).source;
+  atoms.applyAtoms(s2.id, [{
+    statement: 'Jane Whelan paused Purview licensing until Q2.', kind: 'decision',
+    quote: 'Jane Whelan paused Purview licensing until Q2.', people: ['Jane Whelan'],
+    topics: ['Purview'], confidence: 'high', supersedes: f.fact.id,
+  }], [f.fact.id]);
+
+  // Regenerate once, but model only cites the unrelated fact and misses the replacement.
+  job = { status: 'pending' };
+  assert.equal(m.enqueueNext(jobs, T + 10), true);
+  assert.equal(queued.length, 2);
+  job = { status: 'completed', result: { output: JSON.stringify({ lines: [{ text: 'Jane prefers morning meetings.', facts: [otherFact.id] }] }) } };
+  m.collect(jobs, T + 15);
+
+  const shown = m.today('work', T + 15)[0];
+  assert.equal(shown.status, 'failed');
+  assert.equal(shown.lines.length, 0);
+  assert.match(shown.error, /could not verify current evidence/);
+  const health = m.health('work', T + 15);
+  assert.equal(health.length, 1);
+  assert.match(health[0].text, /Purview discussion.*could not verify current evidence/);
+  const reps = m.repairs('work');
+  assert.equal(reps[0].status, 'failed');
+  assert.deepEqual(reps[0].before_refs, [f.fact.id]);
+  assert.deepEqual(reps[0].after_refs, [otherFact.id]);
+  // Stops after one regeneration attempt rather than retrying.
+  assert.equal(m.enqueueNext(jobs, T + 2000), false);
+  assert.equal(queued.length, 2);
+});
+
+test('a stale meeting prep with no remaining active facts clears cleanly without a model job', () => {
+  const f = fixture();
+  const c = db.crm();
+  let job = { status: 'pending' };
+  const queued = [];
+  const jobs = { enqueue: q => { queued.push(q); return { jobId: `job-${queued.length}` }; }, getJob: () => job };
+
+  assert.equal(m.enqueueNext(jobs, T), true);
+  job = { status: 'completed', result: { output: JSON.stringify({ lines: [{ text: 'Jane is reviewing Purview licensing.', facts: [f.fact.id] }] }) } };
+  m.collect(jobs, T + 5);
+  assert.equal(queued.length, 1);
+
+  // Fact superseded with no active replacement (e.g. manually deleted/superseded).
+  c.prepare("UPDATE atoms SET status = 'superseded' WHERE id = ?").run(f.fact.id);
+  assert.equal(m.enqueueNext(jobs, T + 10), false);
+  assert.equal(queued.length, 1, 'no model job wasted when no active facts remain');
+  const reps = m.repairs('work');
+  assert.equal(reps.length, 1);
+  assert.equal(reps[0].status, 'verified');
+  assert.deepEqual(reps[0].before_refs, [f.fact.id]);
+  assert.deepEqual(reps[0].after_refs, []);
+  assert.equal(m.today('work', T + 10)[0].status, 'done');
+  assert.deepEqual(m.health('work', T + 10), []);
+});
