@@ -77,6 +77,20 @@ Run `HUB_DISABLE_JOBS=1 node scripts/promise-chat-trial.js --score < docs/promis
 
 Use `--packets` for offline inspection. Only `--live` on the queue host requests fresh model answers. It queues 16 fictional jobs one at a time with trial identifiers. The history flag puts reading jobs at background priority. No real conversations are reread. The live queue retains ordinary job receipts. The trial does not change real tasks, promises or feedback.
 
+## Morning briefing check trial on 25 December 2026
+
+Three versions of one fictional Work morning tested both morning checks together without sending email. In the starting state (`open`), a Personal all-day booking occupies Friday (`Private appointment`, which never enters the Work packet), leaving today as the last 15-minute planning gap before a Monday 08:00 Work presentation (`A1`). Meanwhile, an earlier workshop venue email went to Pat West and Sam Green; the venue moved to the West Hall, Pat confirmed, and a colleague wrote that they intend to tell Sam (`G1` flags only Sam Green). The second version (`cancelled`) cancels Monday's presentation, and the third (`resolved`) adds Sam's confirmation.
+
+| Scenario | Expected checks | Model selection | Validated checks |
+|---|---|---|---|
+| Starting morning (`open`) | `A1`, `G1` | `A1`, `G1` | `A1`, `G1` |
+| Presentation cancelled (`cancelled`) | `G1` | `G1` | `G1` |
+| Presentation cancelled and Sam confirmed (`resolved`) | None | None | None |
+
+All three live calls were queued through `crm_report` on the production queue. The primary lane (`codex/gpt-6.2-sol`) failed on the worker and fell back to `antigravity/gemini-4-neon` at high effort for all three calls. Every reply stayed within budget, omitted the Personal booking, left `G1`'s wording blank for code to supply, and matched the expected checks. Replaying the drafted `open` reply through `digest-narrative.send()` confirmed delivery-time withdrawal: cancelling Monday's presentation before delivery dropped `A1` and its subject hook while keeping `G1`, and adding Sam's confirmation removed `Needs you` while preserving the workshop update.
+
+These three synthetic cases do not measure live performance on `gpt-6.2-sol` or omissions across noisy real correspondence. Run `HUB_DISABLE_JOBS=1 node scripts/digest-check-trial.js --score < docs/digest-check-trial-2026-12-25.jsonl` to replay both drafting validation and delivery-time withdrawal offline. Saved receipts were verified against the production queue prompt and output hashes before removing job and worker identifiers. Use `--packets` for offline inspection and `--live` on the queue host for three fresh worker calls.
+
 ## Further work
 
 Start with one mistake that has a clear correction. Douglas reopens a promise the Hub closed from a message. The Hub already records the rejected source in `promises.not_done_sources` and avoids using it to close that promise again. The opportunity is to find similar mistakes elsewhere without undoing good decisions.
