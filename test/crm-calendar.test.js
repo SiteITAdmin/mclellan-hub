@@ -98,6 +98,28 @@ test('a block under way or placed by Douglas is left alone; one that ran out is 
   assert.deepEqual(pinned.blocks.map(b => [b.id, clock(b.start), b.pinned]), [['b:0', '2026-11-09 09:00', 0], ['a:0', '2026-11-10 09:00', 1]]);
 });
 
+test('days off move automatic tasks in both spaces and preserve a time chosen by Douglas', () => {
+  const christmas = '2026-12-25';
+  const result = planner.plan({
+    now: at(christmas, '09:15'),
+    tasks: [
+      { id: 'work', space: 'work', minutes: 30, due: christmas, createdAt: 1 },
+      { id: 'home', space: 'personal', minutes: 30, createdAt: 2 },
+      { id: 'manual', space: 'personal', minutes: 30, createdAt: 3 },
+    ],
+    existing: [
+      { id: 'work:0', taskId: 'work', start: at(christmas, '09:00'), end: at(christmas, '09:30'), pinned: 0 },
+      { id: 'manual:0', taskId: 'manual', start: at(christmas, '11:00'), end: at(christmas, '11:30'), pinned: 1 },
+    ],
+    nonWorkingDays: new Set([christmas, '2026-12-28']),
+  });
+  assert.deepEqual(result.blocks.map(b => [b.id, clock(b.start), b.pinned, b.late]), [
+    ['manual:0', '2026-12-25 11:00', 1, 0],
+    ['work:0', '2026-12-29 08:00', 0, 1],
+    ['home:0', '2026-12-29 18:30', 0, 0],
+  ]);
+});
+
 test('a run writes blocks to Google, changes nothing when nothing changed, and moves a block when a meeting lands on it', async () => {
   const t = tasks.create('work', { title: 'Write the audit plan' });
   tasks.setMinutes(t.id, 60);
@@ -120,6 +142,30 @@ test('a run writes blocks to Google, changes nothing when nothing changed, and m
   assert.equal(clock(Date.parse(made.start.dateTime) / 1000), '2026-11-09 11:30');
   const receipts = db.crm().prepare("SELECT operation, status FROM effects WHERE module = 'crm_calendar' ORDER BY created_at, rowid").all();
   assert.deepEqual(receipts.map(r => `${r.operation}:${r.status}`), ['event.insert:done', 'event.patch:done']);
+});
+
+test('calendar sync skips Irish public holidays and moves existing blocks past confirmed leave', async () => {
+  const newYear = '2027-01-01';
+  const work = tasks.create('work', { title: 'Review the audit plan', due: newYear });
+  const home = tasks.create('personal', { title: 'Review the household budget' });
+  await calendar.run({ api, at: at(newYear, '07:00') });
+  const planned = task => api.rows.find(e => e.extendedProperties?.private?.hubTask === task.id);
+  assert.equal(clock(Date.parse(planned(work).start.dateTime) / 1000), '2027-01-04 08:00');
+  assert.equal(clock(Date.parse(planned(home).start.dateTime) / 1000), '2027-01-04 18:30');
+
+  const leave = (summary, date, fields = {}) => api.add({ summary, start: { date }, end: { date: planner.addDays(date, 1) }, transparency: 'transparent', ...fields });
+  leave('Annual leave', '2027-01-04');
+  const native = leave('Unavailable', '2027-01-05', { eventType: 'outOfOffice' });
+  const tentative = leave('Annual leave', '2027-01-06', { status: 'tentative' });
+  const update = await calendar.run({ api, at: at(newYear, '07:05') });
+  assert.deepEqual([update.created, update.changed, update.removed], [0, 2, 0]);
+  assert.equal(clock(Date.parse(planned(work).start.dateTime) / 1000), '2027-01-06 08:00');
+  assert.equal(clock(Date.parse(planned(home).start.dateTime) / 1000), '2027-01-06 18:30');
+  assert.equal(tasks.get(work.id).due, newYear);
+  const providerFields = db.crm().prepare('SELECT event_type, event_status FROM calendar_events WHERE id = ?');
+  assert.deepEqual(providerFields.get(native.id), { event_type: 'outOfOffice', event_status: 'confirmed' });
+  assert.deepEqual(providerFields.get(tentative.id), { event_type: '', event_status: 'tentative' });
+  assert.deepEqual(calendar.week('personal', newYear, 6).map(d => d.window), [null, null, null, null, null, [1110, 1260]]);
 });
 
 test('a block dragged in Google stays where Douglas put it, until he hands it back', async () => {

@@ -21,3 +21,20 @@ test('expired subscriptions are retired and unsubscribed devices receive nothing
  await push.deliver(sub,{key:'gone',title:'Test',url:'/crm/work',ttl:60},async()=>{throw Object.assign(new Error('Gone'),{statusCode:410});},100);
  assert.equal(push.list().length,0);assert.deepEqual(await push.run(),{devices:0,sent:0});
 });
+
+test('promise pushes go out only on working days', () => {
+  const planner = require('../lib/crm/planner');
+  const insertPromise = db.crm().prepare(`INSERT INTO promises (atom_id, space, direction, action, due, certainty, state, said_at)
+    VALUES (?, 'personal', 'mine', 'Call back', ?, 'clear', 'open', ?)`);
+  const insertAtom = db.crm().prepare("INSERT INTO atoms (id, space, statement, said_at) VALUES (?, 'personal', 'Call back', ?)");
+  db.crm().prepare(`INSERT INTO calendar_events (id, calendar_id, space, title, start_at, end_at, all_day)
+    VALUES ('leave', 'primary', 'personal', 'Annual leave', ?, ?, 1)`)
+    .run(planner.epoch('2026-12-28'), planner.epoch('2026-12-29'));
+
+  for (const day of ['2026-12-25', '2026-12-27', '2026-12-28', '2026-12-29']) {
+    const t = planner.epoch(day, 9 * 60);
+    insertAtom.run(day, t);
+    insertPromise.run(day, day, t);
+    assert.equal(push.candidates('personal', t).length, day === '2026-12-29' ? 1 : 0, day);
+  }
+});

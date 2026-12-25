@@ -131,6 +131,22 @@ test('a failed send is recorded, shows on Today, and is not retried the same day
   assert.equal((await turn.tick({ t: t + 120, mail: async () => 'x' })).waiting, 'already sent today');
 });
 
+test('public holidays and annual leave silence the reminder while the queue keeps updating', async () => {
+  seed();
+  crm().prepare(`INSERT INTO calendar_events (id, calendar_id, space, title, start_at, end_at, all_day)
+    VALUES ('leave', 'primary', 'personal', 'Annual leave', ?, ?, 1)`).run(at('2026-12-28', 0), at('2026-12-30', 0));
+  const sent = [];
+  const mail = async (_, message) => { sent.push(message); return 'gm1'; };
+
+  for (const date of ['2026-12-25', '2026-12-28', '2026-12-29']) {
+    assert.equal((await turn.tick({ t: at(date), mail })).waiting, 'day off');
+    assert.ok(turn.cachedCount() > 0);
+  }
+  assert.equal(sent.length, 0);
+  await turn.tick({ t: at('2026-12-30'), mail });
+  assert.equal(sent.length, 1);
+});
+
 test('the reminder coming back through the Outlook flow is skipped, even with a gateway tag on the subject', () => {
   const { admitOutlookEmail } = require('../lib/crm/outlook');
   const parsed = (from, subject) => ({ from: { email: from, name: 'Your turn' }, to: [{ email: 'douglas.mclellan@beaconhospital.ie', name: '' }], cc: [], subject, text: 'x', folder: 'inbox' });
@@ -156,7 +172,8 @@ test('what answers caused counts facts from a released recording; Friday’s lin
   assert.match(msg.html, /\/crm\/turn/);
 });
 
-test('the Your turn screen renders a card per item with working forms, and the done state when empty', async () => {
+test('the Your turn screen renders a card per item with working forms, and the done state when empty', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: at(MON) * 1000 });
   const ejs = require('ejs');
   const file = path.join(__dirname, '..', 'views', 'crm', 'turn.ejs');
   const locals = { page: 'turn', space: null, title: 'Your turn', icon: require('../lib/crm/icons'), ago: require('../lib/crm/views').ago, fmt: () => '', hueStyle: () => '',
@@ -172,7 +189,8 @@ test('the Your turn screen renders a card per item with working forms, and the d
   assert.match(html, /href="\/crm\/work\/meetings#m-k1"/);
 });
 
-test('over HTTP: card buttons answer in JSON, the queue shrinks, and clearing it counts the day', async () => {
+test('over HTTP: card buttons answer in JSON, the queue shrinks, and clearing it counts the day', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: at(MON) * 1000 });
   const express = require('express');
   const app = express();
   app.set('view engine', 'ejs');

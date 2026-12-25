@@ -11,7 +11,7 @@
    const pops = [];
    const own = days.flatMap(d => [...d.items.filter(i => i.type === 'event'), ...d.banners.map(b => ({ ...b, start: b.start_at, end: b.end_at }))].map(i => ({ ...i, date: d.date }))).filter((i, n, all) => all.findIndex(x => x.id === i.id) === n); %>
 <div class="title-row">
-  <div><h1>Calendar</h1><p class="subline"><%= label %>. Both your Work and Personal diaries are shown here. Tasks are planned into your free time and move by themselves when your diary changes. Planned <%= state.plannedAt ? ago(state.plannedAt) : 'not yet' %>; Google Calendar last updated <%= run?.last_ok ? ago(run.last_ok) : 'not yet' %>.</p></div>
+  <div><h1>Calendar</h1><p class="subline"><%= label %>. Both your Work and Personal diaries are shown here. The Hub plans tasks on working days around your appointments and annual leave. Last planned <%= state.plannedAt ? ago(state.plannedAt) : 'not yet' %>. Google Calendar last updated <%= run?.last_ok ? ago(run.last_ok) : 'not yet' %>.</p></div>
   <div class="form-row">
     <% if (earlier) { %><a class="btn small" href="/crm/<%= space %>/calendar?from=<%= earlier %>">Earlier</a><% } %>
     <% if (later) { %><a class="btn small" href="/crm/<%= space %>/calendar?from=<%= later %>">Later</a><% } %>
@@ -31,7 +31,7 @@
       <div class="cal-col">
         <% if (d.window) { %><div class="cal-window" style="<%= pos({ from: d.window[0], until: d.window[1] }) %>"></div><% } %>
         <% if (d.date === today && nowLocal >= S && nowLocal <= E) { %><div class="cal-now" style="<%= pos({ from: nowLocal, until: nowLocal }) %>"></div><% } %>
-        <% if (!d.items.length) { %><p class="cal-none">Nothing planned</p><% } %>
+        <% if (!d.items.length) { %><p class="cal-none"><%= d.window ? 'Nothing planned' : 'No task planning' %></p><% } %>
         <% for (const i of d.items) { const text = `${fmt(i.start, 'time')}–${fmt(i.end, 'time')} ${i.title}`; %>
           <% if (i.type === 'task') { %><a class="cal-item task<%= i.late ? ' late' : '' %><%= i.pinned ? ' pinned' : '' %>" data-space="<%= i.space %>" style="<%= pos(i) %>" href="/crm/<%= i.space %>/<%= i.job ? `jobs/${i.job}` : `tasks/${i.id}` %>" title="<%= name(i.space) %> task: <%= text %><%= i.late ? ` (after it's due ${i.due})` : '' %><%= i.pinned ? ' (time chosen by you)' : '' %>"><span class="t"><%= fmt(i.start, 'time') %></span> <%= i.title %></a>
           <% } else if (i.type === 'event') { pops.push({ i, n: pops.length }); %><a class="cal-item event<%= i.flexible ? ' flexible' : '' %><%= i.free ? ' free' : '' %>" data-space="<%= i.space %>" style="<%= pos(i) %>" href="<%= i.link || '#' %>"<% if (i.link) { %> target="_blank" rel="noopener"<% } %> data-pop="cal-pop-<%= pops.length - 1 %>" aria-haspopup="dialog" title="<%= name(i.space) %>: <%= text %>"><span class="t"><%= fmt(i.start, 'time') %></span> <%= i.title %></a>
@@ -139,7 +139,7 @@
     <details class="panel">
       <summary>Hours</summary>
       <form method="post" action="/crm/<%= space %>/calendar/hours" class="list" style="margin-top:14px">
-        <% for (const [a, b, name] of [['workStart', 'workEnd', 'Work, Monday to Friday'], ['eveningStart', 'eveningEnd', 'Personal, weekday evenings'], ['weekendStart', 'weekendEnd', 'Personal, weekends']]) { %>
+        <% for (const [a, b, name] of [['workStart', 'workEnd', 'Work hours'], ['eveningStart', 'eveningEnd', 'Personal evening hours']]) { %>
         <div class="field"><label for="h-<%= a %>"><%= name %></label><div class="form-row"><input class="input" type="time" id="h-<%= a %>" name="<%= a %>" value="<%= hours[a] %>" required aria-label="<%= name %> from"><input class="input" type="time" name="<%= b %>" value="<%= hours[b] %>" required aria-label="<%= name %> until"></div></div>
         <% } %>
         <div><button class="btn primary" type="submit">Save hours</button></div>

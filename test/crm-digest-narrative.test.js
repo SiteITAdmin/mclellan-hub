@@ -367,10 +367,56 @@ test('a quiet morning sends nothing unless something is broken; weekends are Per
   seedActivity('work', at(SAT, 7, 30));
   const s = await narrative.tick({ jobs, t: at(SAT, 6, 46), mail });
   assert.deepEqual(s.started, ['personal']);
-  jobs.complete(jobs.last().id, personalPart());
+  const payload = JSON.parse(jobs.last().payload.userPrompt);
+  assert.equal(payload.updates_only, true);
+  assert.deepEqual(payload.open_tasks, []);
+  assert.deepEqual(payload.promises.you_owe, []);
+  assert.ok(payload.upcoming_calendar.length);
+  jobs.complete(jobs.last().id, personalPart({ needs_you: [{ what: 'Send a task reminder', evidence: 'C1' }] }));
   await narrative.tick({ jobs, t: at(SAT, 7, 0), mail });
   assert.equal(narrative.get('work', SAT), null, 'no Work part at the weekend');
   await narrative.tick({ jobs, t: at(SAT, 7, 30), mail });
   assert.equal(sent.length, 1);
-  assert.ok(!sent[0].text.includes('Work Today'));
+  assert.match(sent[0].text, /Mortgage Call/);
+  assert.doesNotMatch(sent[0].text, /Work Today|Needs you|Send a task reminder/);
+});
+
+test('the morning email schedules and sends nothing on a public holiday or annual leave', async () => {
+  const christmas = '2026-12-25', leave = '2026-12-28', back = '2026-12-29';
+  const jobs = fakeJobs();
+  const { sent, mail } = fakeMailer();
+  seedActivity('personal', at(christmas, 7, 30));
+  db.crm().prepare(`INSERT INTO calendar_events (id, calendar_id, space, title, start_at, end_at, all_day)
+    VALUES ('leave', 'primary', 'personal', 'Annual leave', ?, ?, 1)`).run(at(leave, 0), at(back, 0));
+
+  for (const date of [christmas, leave]) {
+    assert.deepEqual((await narrative.tick({ jobs, t: at(date, 6, 46), mail })).started, []);
+    assert.equal((await narrative.tick({ jobs, t: at(date, 9, 45), mail })).sent, null);
+    assert.equal(narrative.get('personal', date), null);
+  }
+  assert.equal(sent.length, 0);
+  assert.equal(jobs.list.length, 0);
+  assert.deepEqual((await narrative.tick({ jobs, t: at(back, 6, 46), mail })).started, ['personal']);
+});
+
+test('a weekend news recap leaves Friday evidence eligible for Monday actions without retelling it', () => {
+  const d = db.crm();
+  seedActivity('personal', at(FRI, 18));
+  d.prepare('DELETE FROM tasks').run();
+  const draft = d.prepare(`INSERT INTO digest_drafts (id, space, day, kind, trigger, status, created_at, sent_at)
+    VALUES (?, 'personal', ?, 'daily', 'auto', 'done', ?, ?)`);
+  draft.run('weekday', FRI, at(FRI, 7), at(FRI, 7, 30));
+  draft.run('weekend', SAT, at(SAT, 7), at(SAT, 7, 30));
+
+  const { payload, refs, quiet } = narrative.packet('personal', at(MON, 7, 30));
+  assert.equal(quiet, false);
+  assert.equal(payload.only_if_action_needed, true);
+  assert.equal(payload.recent_facts[0].told, true);
+  assert.equal(payload.recent_facts[0].review_for_actions, true);
+  assert.equal(narrative.validate({ needs_you: [] }, refs, 'personal'), null);
+  assert.equal(narrative.validate(personalPart({ needs_you: [{ what: 'Confirm viewing directions', evidence: payload.recent_facts[0].key }] }), refs, 'personal').needs_you.length, 1);
+
+  d.prepare(`INSERT INTO digest_drafts (id, space, day, kind, trigger, status, created_at, finished_at, error)
+    VALUES ('reviewed', 'personal', ?, 'daily', 'auto', 'failed', ?, ?, ?)`).run(MON, at(MON, 7), at(MON, 7, 30), narrative.QUIET);
+  assert.equal(narrative.packet('personal', at('2026-11-24', 7, 30)).quiet, true, 'evidence already reviewed quietly is not checked again');
 });
