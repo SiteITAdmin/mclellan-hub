@@ -19,6 +19,33 @@
     <% } %>
   </div>
 </section>
+<% const { totals, items } = feedback.decisions; %>
+<section class="grid"><details class="panel s12">
+  <summary>Completion decisions · <%= totals.decisions %></summary>
+  <p class="subline">Only decisions about evidence count here. Keeping a promise open or reopening it doesn't tell the Hub why.</p>
+  <% if (!items.length) { %>
+    <div class="empty">No new decisions recorded yet. Older records don't distinguish Keep open from reopening.</div>
+  <% } else { %>
+    <p class="subline">You kept <%= totals.keptOpen %> open. You reopened <%= totals.reopened %> of <%= totals.automatic %> automatic closures and <%= totals.reconsidered %> of <%= totals.confirmed %> you confirmed yourself.
+      <% if (totals.unknown) { %>You also reopened <%= totals.unknown %> with no record of who closed them.<% } %>
+    </p>
+    <div class="panel-head"><h2>Latest decisions</h2></div>
+    <div class="promise-list">
+    <% for (const d of items) { %>
+      <div class="promise">
+        <div class="what"><%= d.direction === 'mine' ? 'For you' : d.is_request ? 'You asked' : 'Waiting for others' %> · <%= d.action %></div>
+        <div><%= d.label %><% if (d.decided_at) { %> · <%= fmt(d.decided_at) %><% } %></div>
+        <% if (d.reopened_at) { %><div>You reopened this · <%= fmt(d.reopened_at) %></div><% } %>
+        <% if (d.quote) { %><div class="quote">“<%= d.quote %>”</div><% } %>
+        <div class="meta">
+          <% if (d.original_id) { %><a href="/crm/personal/sources/<%= d.original_id %>">Original source</a><% } %>
+          <a href="/crm/personal/sources/<%= d.source_id %>">Completion evidence</a>
+        </div>
+      </div>
+    <% } %>
+    </div>
+  <% } %>
+</details></section>
 <% for (const saved of [false, true]) {
      const group = feedback.rows.filter(item => !!item.reason === saved); %>
   <section class="grid"><div class="panel s12">

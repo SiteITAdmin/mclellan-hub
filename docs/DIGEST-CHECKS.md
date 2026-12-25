@@ -14,7 +14,17 @@ Both checks use the existing report worker and draft records. Candidate lists ar
 
 The synthetic tests in `test/crm-digest-narrative.test.js` exercise evidence selection, validation, ranking, suppression and delivery with a simulated worker and mailer. They do not measure live model judgement.
 
-## Proposed next step, pending agreement
+## Personal completion review
+
+The read-only review on 25 December 2026 found eight Personal entries with earlier evidence that Douglas had ruled out. The original model responses were available for all eight. Two stood out. In one, evidence of delivering one document was offered against a request involving two. In another, an invitation was offered against an action that included arranging the visit. The evidence suggested progress in each case. Neither established that the whole action was finished.
+
+The old exclusion list does not distinguish an item Douglas chose to keep open from one he reopened after closure. It gives no reason for the choice. Even a matching model response does not establish that the Hub closed the item automatically. Three of the eight entries were subsequently marked done by Douglas. Those later decisions cannot establish that the earlier evidence was sufficient.
+
+The new Personal history records the action and direction, decision time, source and a short supporting excerpt. It separates automatic closures by the reader or a separate check, confirmations and Keep open decisions. Reopening retains the earlier decision. Older closures reopened from now on are marked unknown when there is no corresponding decision. There is no inferred history or backfill. Only readable, processed Personal sources contribute to the displayed totals. The page rechecks quoted wording before displaying it. Evidence that moves to Work loses its Personal decision record.
+
+The proposed improvement asks the existing readers to check all required parts before suggesting completion. The paired tests in `test/crm-promise-decisions.test.js` use fictional evidence and simulated worker replies. They verify the prompts and state changes. They cannot establish that the live model will improve. Before judging effectiveness, compare old and new prompts with the same model on the same examples, including requests where a single document or an invitation really is enough. Never treat a lower volume of questions alone as evidence of improvement.
+
+## Further work
 
 Start with one mistake that has a clear correction. Douglas reopens a promise the Hub closed from a message. The Hub already records the rejected source in `promises.not_done_sources` and avoids using it to close that promise again. The opportunity is to find similar mistakes elsewhere without undoing good decisions.
 
@@ -38,4 +48,4 @@ Start with a disposable result such as meeting preparation that still refers to 
 
 An uncertain email send is a different problem. Check the existing effect receipt and destination before considering a retry. Never resend merely because the worker timed out. Keep changes to prompts, models, code, permissions and external actions subject to review. A proposed fix should include its failing example, comparison results and a way to revert it.
 
-**First trial.** Review a small recent sample of reopened promises in one space, read-only. Report one repeated, evidenced mistake if there is one. If the record is too thin, identify what was missing. If no pattern survives review, stop there. This trial and the learning process above are proposals only.
+**Next trial.** Compare these cases in pairs. Ask for one document or both, then provide one. Ask for an invitation or a booking, then provide the invitation. In each pair the same message should complete only the narrower request. Include successful delivery of both documents and a confirmed booking as controls. Review any false closures and any missed completions before adopting a change.
