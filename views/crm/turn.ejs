@@ -35,7 +35,7 @@
     <h2 class="turn-title"><%= it.title %></h2>
     <% if (it.original) { %><p class="turn-detail"><a href="<%= it.original.href %>">Original wording</a> · “<%= it.original.quote %>”</p><% } %>
     <% if (it.evidenceLabel) { %><strong><%= it.evidenceLabel %></strong><% } %>
-    <% if (it.quote) { %><blockquote class="turn-quote">“<%= it.quote %>”</blockquote><% } %>
+    <% if (it.quote) { %><blockquote class="turn-quote"><%- include('_completion-quotes', { citations:it.citations, quote:it.quote }) %></blockquote><% } %>
     <% if (it.detail) { %><p class="turn-detail"><%= it.detail %></p><% } %>
     <% if (it.link) { %><p class="turn-detail"><a href="<%= it.link.href %>"><%= it.link.label %></a></p><% } %>
     <div class="turn-acts">

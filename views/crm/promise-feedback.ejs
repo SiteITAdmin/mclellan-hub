@@ -36,10 +36,10 @@
         <div class="what"><%= d.direction === 'mine' ? 'For you' : d.is_request ? 'You asked' : 'Waiting for others' %> · <%= d.action %></div>
         <div><%= d.label %><% if (d.decided_at) { %> · <%= fmt(d.decided_at) %><% } %></div>
         <% if (d.reopened_at) { %><div>You reopened this · <%= fmt(d.reopened_at) %></div><% } %>
-        <% if (d.quote) { %><div class="quote">“<%= d.quote %>”</div><% } %>
+        <% if (d.quote) { %><div class="quote"><%- include('_completion-quotes', { citations:d.citations, quote:d.quote }) %></div><% } %>
         <div class="meta">
           <% if (d.original_id) { %><a href="/crm/personal/sources/<%= d.original_id %>">Original source</a><% } %>
-          <a href="/crm/personal/sources/<%= d.source_id %>">Completion evidence</a>
+          <% if (!d.citations) { %><a href="/crm/personal/sources/<%= d.source_id %>">Completion evidence</a><% } %>
         </div>
       </div>
     <% } %>

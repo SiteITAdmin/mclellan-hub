@@ -223,3 +223,102 @@ test('all decision pages submit the cited source and stale forms cannot complete
     assert.deepEqual(JSON.parse(promises.get(id).not_done_sources),[reply.id]);
   } finally { server.close(); }
 });
+const capacity = 'The hall capacity is 80 people.';
+const price = 'The hire price is 90 euros.';
+const split = {verdict:'answered', evidence:[{reply:1,quote:capacity},{reply:2,quote:price}]};
+
+function burst(n, lines) {
+  const at = T + 600*n;
+  const insert = crm().prepare("INSERT INTO imessage_messages(chat_id,space,participants,sender,id,from_me,body,sent_at,received_at) VALUES ('hall','personal','[{}]','Sam',?,?,?,?,?)");
+  lines.forEach(([me,text],i)=>insert.run(String(at+i),me,text,at+i,at+i));
+  assert.equal(require('../lib/crm/imessage').settle(at+400).sources,1);
+  return crm().prepare("SELECT * FROM sources WHERE atomise_status='pending'").get();
+}
+
+function hall() {
+  const q = 'Could you confirm the hall capacity and hire price?';
+  return track(burst(0,[[1,q]]),q,'owed_to_me','confirm the hall capacity and hire price',true);
+}
+
+test('the first reader requires distinct, relevant, authored answers and saves them together',()=>{
+  const id = hall();
+  const s = burst(1,[[0,capacity],[0,price],[1,'The hire price is 80 euros.'],[0,'The kitchen is blue.']]);
+  const apply = quotes => atoms.applyAtoms(s.id,[],[id],[{id,certainty:'clear',quotes}]);
+  for (const quotes of [[capacity],[capacity,capacity],[capacity,'The hire price is 80 euros.'],
+    [capacity,'The kitchen is blue.'],[capacity,'The hire price is 30 euros.'],[price,capacity]]) {
+    apply(quotes);
+    assert.equal(promises.get(id).state,'open');
+    assert.equal(promises.get(id).looks_done_source_id,null);
+  }
+  apply([capacity,price]);
+  assert.equal(promises.get(id).state,'kept');
+  const history = require('../lib/crm/promise-decisions').history;
+  assert.deepEqual(history().items[0].citations.map(c=>c.quote),[capacity,price]);
+  promises.reopen(id);
+  apply([capacity,price]);
+  assert.equal(promises.get(id).state,'open');
+  assert.ok(history().items[0].reopened_at);
+});
+
+test('both replies survive separate captures, review, confirmation and reopening, and disappear if either moves', async ()=>{
+  const id = hall();
+  const a = burst(1,[[0,capacity]]);
+  atoms.applyAtoms(a.id,[]);
+  const b = burst(2,[[0,price]]);
+  atoms.applyAtoms(b.id,[]);
+  const w = worker();
+  assert.ok(review.enqueueNext(w,T+1600));
+  assert.equal(w.finish(split,T+1601),'suggested');
+  const card = turn.items().items.find(i=>i.ref===id);
+  assert.deepEqual(card.citations,[{sourceId:a.id,quote:capacity},{sourceId:b.id,quote:price}]);
+  assert.equal(card.evidenceLabel,'Incoming message');
+  const html = await ejs.renderFile(path.join(__dirname,'../views/crm/_waiting.ejs'), {
+    list:promises.ledger('personal').owed, space:'personal', back:'/crm/personal',
+  });
+  for (const value of [capacity,price,'/sources/'+a.id,'/sources/'+b.id]) assert.ok(html.includes(value));
+  crm().prepare("UPDATE sources SET atomise_status='held' WHERE id=?").run(a.id);
+  assert.equal(promises.looksDoneList().length,0);
+  assert.throws(()=>promises.decideEvidence(id,b.id,true),/changed/);
+  crm().prepare("UPDATE sources SET atomise_status='done' WHERE id=?").run(a.id);
+  promises.decideEvidence(id,b.id,true);
+  promises.reopen(id);
+  const history = require('../lib/crm/promise-decisions').history;
+  assert.deepEqual(history().items[0].citations,card.citations);
+  assert.equal(review.enqueueNext(w,T+4*HOUR),false);
+  assert.deepEqual(new Set(JSON.parse(promises.get(id).not_done_sources)),new Set([a.id,b.id]));
+  require('../lib/crm/spaces').moveSource(a.id,'work','you','Moved');
+  assert.equal(history().items.length,0);
+});
+
+test('keeping a split suggestion open retains both quotes and moving a source clears pending suggestions',()=>{
+  const id = hall();
+  const a = burst(1,[[0,capacity]]);
+  atoms.applyAtoms(a.id,[]);
+  const b = burst(2,[[0,price]]);
+  atoms.applyAtoms(b.id,[]);
+  const w = worker();
+  assert.ok(review.enqueueNext(w,T+1600));
+  assert.equal(w.finish(split,T+1601),'suggested');
+  crm().exec('SAVEPOINT keep');
+  promises.decideEvidence(id,b.id,false);
+  assert.equal(promises.get(id).looks_done_parts,null);
+  assert.deepEqual(new Set(JSON.parse(promises.get(id).not_done_sources)),new Set([a.id,b.id]));
+  assert.equal(require('../lib/crm/promise-decisions').history().items[0].citations.length,2);
+  crm().exec('ROLLBACK TO keep; RELEASE keep');
+  require('../lib/crm/spaces').moveSource(a.id,'work','you','Moved');
+  assert.equal(promises.get(id).looks_done_source_id,null);
+  assert.equal(promises.get(id).looks_done_parts,null);
+});
+
+test('a later reviewer cannot splice two speakers or invent a second answer',()=>{
+  const id = hall();
+  const s = burst(1,[[0,capacity],[1,price]]);
+  atoms.applyAtoms(s.id,[]);
+  const w = worker();
+  assert.ok(review.enqueueNext(w,T+1600));
+  crm().exec('SAVEPOINT bad');
+  assert.equal(w.finish({verdict:'answered',evidence:[split.evidence[0],split.evidence[0]]},T+1601),'failed');
+  crm().exec('ROLLBACK TO bad; RELEASE bad');
+  assert.equal(w.finish(split,T+1601),'open');
+  assert.equal(promises.get(id).looks_done_source_id,null);
+});

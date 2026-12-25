@@ -116,3 +116,32 @@ test('an incoming promise attributed to Douglas flags the conflicting quote with
   assert.equal(refs.P1.blocked, true);
   assert.equal(promises.get(p.atom_id).direction, 'mine');
 });
+for (const kind of ['whatsapp','imessage']) test(kind+' only an unambiguous direct commitment can qualify for a chase', async ()=>{
+  const text = 'I will send you the venue directions tomorrow.';
+  const s = chat(kind,[[1,'Could you send the venue directions?'],[0,text]]);
+  const d = crm();
+  if (kind==='imessage') d.prepare("UPDATE imessage_messages SET participants='[{}]'").run();
+  const read = (quote=text) => {
+    atoms.applyAtoms(s.id,[item('Sam will send the venue directions.',quote,'owed_to_me','send the venue directions')]);
+    return promises.ledger('personal').owed[0];
+  };
+  const table = kind+'_messages';
+  for (const change of [
+    () => d.exec('UPDATE '+table+' SET from_me=1'),
+    () => d.prepare('UPDATE '+table+' SET body=?').run(text),
+    () => d.prepare('UPDATE '+table+' SET body=? WHERE from_me=0').run(text+' Only if I have time.'),
+    () => d.prepare('UPDATE '+table+' SET body=? WHERE from_me=0').run(text+' Subject to approval.'),
+    () => d.exec(kind==='imessage' ? "UPDATE imessage_messages SET participants='[{},{}]'" : 'UPDATE whatsapp_chats SET is_group=1'),
+  ]) {
+    d.exec('SAVEPOINT change');
+    change();
+    assert.equal(read().certainty,'unsure');
+    d.exec('ROLLBACK TO change; RELEASE change');
+  }
+  const p = read();
+  assert.equal(p.certainty,'clear');
+  assert.equal(p.task_id,null);
+  d.prepare('UPDATE promises SET final_checked_at=? WHERE atom_id=?').run(now(),p.atom_id);
+  await promises.run({t:promises.chaseAt(p)+1});
+  assert.ok(promises.get(p.atom_id).task_id);
+});

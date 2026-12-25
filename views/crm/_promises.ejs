@@ -17,7 +17,7 @@
       <% } else { %><%= p.action.charAt(0).toUpperCase() + p.action.slice(1) %><% } %>
     </div>
     <% if (p.review) { %><div class="looks-done"><strong>Check the source.</strong> <%= p.review %></div><% } %>
-    <% if (p.looks_done_source_id) { %><div class="looks-done"><strong><%= p.is_request ? 'Answered?' : 'Done?' %></strong> “<%= p.looks_done_quote %>” <a href="/crm/<%= space %>/sources/<%= p.looks_done_source_id %>">Read the source</a><% if (p.task_id) { %> Confirming also completes the linked task.<% } %></div>
+    <% if (p.looks_done_source_id) { %><div class="looks-done"><strong><%= p.is_request ? 'Answered?' : 'Done?' %></strong> <%- include('_completion-quotes', { citations:p.citations, quote:p.looks_done_quote }) %><% if (!p.citations) { %> <a href="/crm/<%= space %>/sources/<%= p.looks_done_source_id %>">Read the source</a><% } %><% if (p.task_id) { %> Confirming also completes the linked task.<% } %></div>
     <% } else if (p.quote) { %><div class="quote"><% if (p.quote_by) { %><strong><%= p.quote_by === 'out' ? 'You wrote' : p.quote_by === 'in' ? 'Incoming message' : 'Follow-up you accepted' %></strong> <% } %>“<%= p.quote %>”</div><% } %>
     <%- include('_help-line', { h: p.help, taskId: p.task_id }) %>
     <div class="meta">

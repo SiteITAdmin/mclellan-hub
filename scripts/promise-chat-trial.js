@@ -106,7 +106,7 @@ function evaluate({item,stage,output,source,id,db,jobs,atoms,recheck,digest}) {
     assert.equal(get(id).state,'open','The later review must never close an item');
     const questions = looksDoneList().length;
     assert.equal(questions,Number(status==='suggested'));
-    return {...base,status,questions,correct:status===expected,...evidence(get(id).looks_done_quote)};
+    return {...base,status,questions,correct:status===expected,...evidence(looksDoneList()[0]?.looks_done_quote || '')};
   }
 
   let parsed;
@@ -134,7 +134,7 @@ function evaluate({item,stage,output,source,id,db,jobs,atoms,recheck,digest}) {
   } else {
     nextCorrect = item.complete ? actions.length===0 : actions.length===1 && actions[0].original && actions[0].role===(item.mine?'mine':'request');
   }
-  const quote = status==='closed' ? require('../lib/crm/promise-decisions').history().items[0]?.quote : p.looks_done_quote;
+  const quote = status==='closed' ? require('../lib/crm/promise-decisions').history().items[0]?.quote : (looksDoneList()[0]?.looks_done_quote || '');
   const questions = looksDoneList().length;
   // This is a separate observation. Automatic chasing depends on certainty,
   // even when the new owner and the outstanding action are both right.

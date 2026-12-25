@@ -51,7 +51,7 @@
     <% for (const p of s.urgent.looksDone) { %>
       <div class="promise" data-async-row>
         <div class="what"><span class="pill space-<%= p.space %>"><%= spaceName(p.space) %></span> <%= p.action %></div>
-        <div class="looks-done"><strong><%= p.is_request ? 'Answered?' : 'Done?' %></strong> “<%= p.looks_done_quote %>” <a href="/crm/<%= p.space %>/sources/<%= p.looks_done_source_id %>">Read the source</a><% if (p.task_id) { %> Confirming also completes the linked task.<% } %></div>
+        <div class="looks-done"><strong><%= p.is_request ? 'Answered?' : 'Done?' %></strong> <%- include('_completion-quotes', { citations:p.citations, quote:p.looks_done_quote }) %><% if (!p.citations) { %> <a href="/crm/<%= p.space %>/sources/<%= p.looks_done_source_id %>">Read the source</a><% } %><% if (p.task_id) { %> Confirming also completes the linked task.<% } %></div>
         <div class="acts">
           <%- include('_evidence-actions', { p, space: p.space, back: '/crm/inbox' }) %>
         </div>

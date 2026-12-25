@@ -1,0 +1,5 @@
+<% if (citations && citations.length) { %>
+  <% for (const [i, part] of citations.entries()) { %>
+    <div>“<%= part.quote %>” <a href="/crm/personal/sources/<%= part.sourceId %>">Reply <%= i + 1 %></a></div>
+  <% } %>
+<% } else { %>“<%= quote %>”<% } %>
