@@ -122,43 +122,13 @@ function score(run, receipts) {
   return {model,runner,effort,totals,results};
 }
 
-// The live path only talks to the subscription queue. Running the fixture
-// builder in a separate process keeps the queue and replay connections apart.
-async function live(jobs, routes, wait, emit) {
-  const { execFileSync } = require('node:child_process');
-  const { randomUUID } = require('node:crypto');
-  const { enqueueModelJob } = require('../lib/model');
-  const batch = JSON.parse(execFileSync(process.execPath,[__filename,'--packets'],{encoding:'utf8'}));
-  const runId = randomUUID();
-  for (const [i,p] of batch.entries()) {
-    if (!routes.workers().some(w=>w.live && w.id.startsWith('mac:'))) throw new Error('Mac worker unavailable');
-    const {jobId} = enqueueModelJob({
-      feature:'crm_atomise', dedupeKey:'trial:promise:'+runId+':'+i,
-      systemPrompt:p.systemPrompt, userPrompt:p.userPrompt,
-      meta:{promise:'trial-'+runId+'-'+i,trial:true},
-    },jobs);
-    let job;
-    for (let attempt=0;attempt<150;attempt++) {
-      await wait(1000);
-      job = jobs.getJob(jobId);
-      if (['completed','failed'].includes(job?.status)) break;
-    }
-    if (job?.status!=='completed') {
-      jobs.cancel(jobId,'Promise trial timed out');
-      throw new Error('Trial stopped at '+p.key+' '+p.arm+' ('+jobId+', '+job?.status+')');
-    }
-    const {model,runner,effort} = job.result.meta || {};
-    emit({key:p.key,arm:p.arm,model,runner,effort,output:job.result.output,jobId,worker:job.claimed_by});
-  }
-}
+const worker = require('./promise-trial-worker');
 
 if (require.main === module) {
   const mode = process.argv[2];
   process.env.HUB_DISABLE_JOBS = '1';
   if (mode==='--live') {
-    live(require('../lib/subscription-agent-jobs'), require('../lib/model-routes'),
-      require('node:timers/promises').setTimeout, row => console.log(JSON.stringify(row)))
-      .catch(err=>{ console.error(err.message); process.exitCode=1; });
+    worker.main(__filename);
   } else if (mode==='--packets' || mode==='--score') {
     Date.now = () => 1797253200000; // Keep fixture mail fresh and dates identical across replays.
     const trial = start();
@@ -175,4 +145,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = {cases,score,live};
+module.exports = {cases,score,live:worker.runTrial.bind(null,__filename)};

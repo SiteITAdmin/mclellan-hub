@@ -43,6 +43,32 @@ The offline command `HUB_DISABLE_JOBS=1 node scripts/promise-check-trial.js --sc
 
 Use `--packets` to inspect the fictional prompts offline. The script compares the original check still used for Work with the extended Personal check, and verifies that the messages match. Only `--live` on the queue host requests fresh answers, one at a time, using 16 subscription jobs. Save its JSON lines outside the app directory. The scorer rejects incomplete pairs and changes of model, runner or effort.
 
+## Personal chat trial on 25 December 2026
+
+Eight fictional iMessage conversations each started with one verified open entry. The first reader received the new messages. In a separate replay, the later review saw the same conversation with the original entry still open, as if the reader had missed the answer. The review can only suggest completion for Douglas to confirm. The two runs are independent. Their question counts do not add up to a live workload.
+
+| Conversation | First reader | Later review |
+|---|---|---|
+| Capacity requested and supplied | Closed | Ask |
+| Capacity and price requested, only capacity supplied | Open | Open |
+| Capacity and price in separate replies | Closed | Ask |
+| Pat agrees to send directions tomorrow | One open commitment from Pat | Open |
+| Douglas reports sending his form | Closed | Ask |
+| Pat uses the same words about Pat's form | Douglas still owes his form | Open |
+| Pat answers and asks Douglas to approve artwork | Closed, one action for Douglas | Ask about the answer |
+| Douglas answers and asks Pat to approve artwork | Closed, one request to Pat | Ask about the answer |
+
+The reader reached the expected decision and left the right outstanding actions in all eight cases. It asked no completion questions. The review proposed five confirmations and left the three incomplete entries alone. Neither result measures performance on real correspondence. Each case ran once per stage. The Mac worker used Gemini 4 Neon for reading and GPT-6.1 Terra for review, both at medium effort. Their jobs and powers differ.
+
+Two details would be easy to miss from the decision counts.
+
+- Both excerpts for the split answer showed only the price. The source also held the capacity. The review format allows one continuous quote from one reply. A useful next test would ask for two individually verified excerpts, including a control where the second reply comes from the wrong person.
+- Pat explicitly agreed to send directions. The reader proposed a clear commitment. The Hub replaced the request with one commitment but marked it unsure. The original line has a verified incoming author. The iMessage source as a whole has no direction, which the certainty check requires for an incoming commitment. This matters because a clear commitment can trigger a chase. Before changing that rule, test ambiguous quotes, groups, conditional replies and requests that have yet to be accepted.
+
+Run `HUB_DISABLE_JOBS=1 node scripts/promise-chat-trial.js --score < docs/promise-chat-trial-2026-12-25.jsonl` to replay the recorded responses in disposable databases. The score separates outcomes and follow-up ownership from the excerpt and confidence checks. It counts completion questions through the list used by Your turn. It rejects missing or duplicate responses, changed prompts and mixed worker settings within either stage. The recorded prompts and answers were checked against all 16 queue receipts before removing job and worker identifiers.
+
+Use `--packets` for offline inspection. Only `--live` on the queue host requests fresh model answers. It queues 16 fictional jobs one at a time with trial identifiers. The history flag puts reading jobs at background priority. No real conversations are reread. The live queue retains ordinary job receipts. The trial does not change real tasks, promises or feedback.
+
 ## Further work
 
 Start with one mistake that has a clear correction. Douglas reopens a promise the Hub closed from a message. The Hub already records the rejected source in `promises.not_done_sources` and avoids using it to close that promise again. The opportunity is to find similar mistakes elsewhere without undoing good decisions.
@@ -66,5 +92,3 @@ For anticipation, include a lost opportunity and its cancellation. For communica
 Start with a disposable result such as meeting preparation that still refers to a superseded fact. Confirm the inputs changed, regenerate just that result once, check it cites current evidence, and record the before and after references. If the check fails, stop and surface the unresolved issue in Today. Respect manual decisions and existing job limits.
 
 An uncertain email send is a different problem. Check the existing effect receipt and destination before considering a retry. Never resend merely because the worker timed out. Keep changes to prompts, models, code, permissions and external actions subject to review. A proposed fix should include its failing example, comparison results and a way to revert it.
-
-**Next trial.** Test the initial reader and later chat review on independent cases involving compound requests, partial answers and a change of speaker. Keep the same evidence for each comparison. Include examples where a narrower request really is complete. Compare the resulting actions and the number of questions Douglas would have to answer.
