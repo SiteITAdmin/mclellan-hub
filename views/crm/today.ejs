@@ -5,7 +5,10 @@
    const plannedCount = d.day.items.filter(i => i.type === 'task').length;
    const eventCount = d.day.items.filter(i => i.type === 'event').length;
    let finding;
-   if (owe || owed) finding = [owe ? `You owe <a class="who" href="#promises">${owe} ${owe === 1 ? 'thing' : 'things'}</a>` : '', owed ? `${owe ? 'and ' : ''}<a class="who" href="#promises">${owed} ${owed === 1 ? 'is' : 'are'}</a> owed to you` : ''].filter(Boolean).join(', ') + '.';
+   const asks = d.ledger.owed.filter(p => p.is_request).length;
+   if (owe || owed) finding = '<a class="who" href="#promises">' + [
+     owe ? `${owe} for you` : '', owed > asks ? `${owed - asks} with others` : '', asks ? `${asks} unanswered ${asks === 1 ? 'request' : 'requests'}` : ''
+   ].filter(Boolean).join(' · ') + '</a>';
    else if (eventCount || plannedCount) finding = `${[eventCount ? `${eventCount} ${eventCount === 1 ? 'meeting' : 'meetings'}` : '', plannedCount ? `${plannedCount} planned ${plannedCount === 1 ? 'task' : 'tasks'}` : ''].filter(Boolean).join(' and ')} today.`;
    else if (d.waitingReview) finding = `${d.waitingReview} ${d.waitingReview === 1 ? 'person is' : 'people are'} waiting in <a class="who" href="/crm/inbox">Inbox</a>.`;
    else if (d.factsToday) finding = `<span class="who">${d.factsToday}</span> new ${d.factsToday === 1 ? 'fact' : 'facts'} since midnight.`;
@@ -54,12 +57,12 @@
 
 <section class="grid" id="promises" aria-label="Promises">
   <div class="panel s6">
-    <div class="panel-head"><h2>You owe</h2><span class="chip"><%= owe %> open</span><a class="end" href="/crm/<%= space %>/promises">All promises</a></div>
-    <%- include('_promises', { list: d.ledger.mine, back: `/crm/${space}`, none: 'Nothing you have promised is open.' }) %>
+    <div class="panel-head"><h2>For you</h2><span class="chip"><%= owe %> open</span><a class="end" href="/crm/<%= space %>/promises">All promises</a></div>
+    <%- include('_promises', { list: d.ledger.mine, back: `/crm/${space}`, none: 'No open actions for you.' }) %>
   </div>
   <div class="panel s6">
     <div class="panel-head"><h2>Waiting for others</h2><span class="chip"><%= owed %> open</span></div>
-    <%- include('_promises', { list: d.ledger.owed, back: `/crm/${space}`, none: 'No requests or promises outstanding.' }) %>
+    <%- include('_waiting', { list: d.ledger.owed, back: `/crm/${space}` }) %>
   </div>
 </section>
 

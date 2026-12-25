@@ -1,0 +1,9 @@
+<% const requests = list.filter(p => p.is_request);
+   const others = list.filter(p => !p.is_request); %>
+<% if (others.length || !requests.length) { %>
+  <%- include('_promises', { list: others, back, none: 'No requests or promises outstanding.' }) %>
+<% } %>
+<% if (requests.length) { %>
+  <div class="panel-head"><h3>Requests you made</h3><span class="chip"><%= requests.length %> awaiting a reply</span></div>
+  <%- include('_promises', { list: requests, back, none: '' }) %>
+<% } %>

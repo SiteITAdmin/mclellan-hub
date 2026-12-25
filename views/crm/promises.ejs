@@ -1,10 +1,10 @@
 <%- include('_top') %>
-<div class="greeting"><div><h1>Promises</h1><p class="subline">Who owes what, from your mail and notes. Mail over 7 days old is kept as a fact and never starts a task.</p></div></div>
+<div class="greeting"><div><h1>Promises</h1><p class="subline">Actions and requests from messages, meetings and notes. A chase task reminds you to follow up with the person doing the work.</p></div></div>
 <section class="grid first">
-  <div class="panel s6"><div class="panel-head"><h2>You owe</h2><span class="chip"><%= ledger.mine.length %> open</span></div>
-    <%- include('_promises', { list: ledger.mine, back: `/crm/${space}/promises`, none: 'Nothing you have promised is open.' }) %></div>
+  <div class="panel s6"><div class="panel-head"><h2>For you</h2><span class="chip"><%= ledger.mine.length %> open</span></div>
+    <%- include('_promises', { list: ledger.mine, back: `/crm/${space}/promises`, none: 'No open actions for you.' }) %></div>
   <div class="panel s6"><div class="panel-head"><h2>Waiting for others</h2><span class="chip"><%= ledger.owed.length %> open</span></div>
-    <%- include('_promises', { list: ledger.owed, back: `/crm/${space}/promises`, none: 'No requests or promises outstanding.' }) %></div>
+    <%- include('_waiting', { list: ledger.owed, back: `/crm/${space}/promises` }) %></div>
 </section>
 <section class="grid"><div class="panel s12">
   <div class="panel-head"><h2>Closed</h2><span class="chip">Newest first</span></div>
