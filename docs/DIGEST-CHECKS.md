@@ -22,7 +22,26 @@ The old exclusion list does not distinguish an item Douglas chose to keep open f
 
 The new Personal history records the action and direction, decision time, source and a short supporting excerpt. It separates automatic closures by the reader or a separate check, confirmations and Keep open decisions. Reopening retains the earlier decision. Older closures reopened from now on are marked unknown when there is no corresponding decision. There is no inferred history or backfill. Only readable, processed Personal sources contribute to the displayed totals. The page rechecks quoted wording before displaying it. Evidence that moves to Work loses its Personal decision record.
 
-The proposed improvement asks the existing readers to check all required parts before suggesting completion. The paired tests in `test/crm-promise-decisions.test.js` use fictional evidence and simulated worker replies. They verify the prompts and state changes. They cannot establish that the live model will improve. Before judging effectiveness, compare old and new prompts with the same model on the same examples, including requests where a single document or an invitation really is enough. Never treat a lower volume of questions alone as evidence of improvement.
+## Paired trial on 25 December 2026
+
+The Mac subscription worker ran the original email check from `35445ce` and the Personal check from `832cddd` on identical fictional inputs. All 20 responses came from GPT-6.1 Terra at medium effort. The worker saw one case at a time. The order alternated between pairs. A disposable CRM replayed the replies through the normal evidence checks. The production queue retained its normal job receipts. No trial output went into a real promise, task or mailbox.
+
+| Evidence and request | Expected | Original | Deployed |
+|---|---|---|---|
+| One estimate supplied, one requested | Close | Close | Close |
+| One estimate supplied, both requested | Keep open | Keep open | Keep open |
+| Invitation received, invitation requested | Close | Close | Close |
+| Invitation received, booking requested | Keep open | Keep open | Keep open |
+| Both estimates supplied, both requested | Close | Ask Douglas | Close |
+| Visit booked, booking requested | Close | Close | Close |
+| Plan submitted, submission requested | Close | Close | Close |
+| Plan submitted, approval requested | Keep open | Keep open | Keep open |
+
+The original check reached the expected outcome in seven of eight cases. The new check did so in all eight. Both left all three incomplete requests open. Neither missed a completed request outright. The original asked one unnecessary question. On two further runs of that case per prompt, both closed it each time. This small trial does not establish a repeatable advantage. It covers the email look-back only. The first reader and later chat review use different prompts.
+
+The offline command `HUB_DISABLE_JOBS=1 node scripts/promise-check-trial.js --score < docs/promise-trial-2026-12-25-results.jsonl` replays the first pass against the current collector. The separate `docs/promise-trial-2026-12-25-repeats.jsonl` file preserves the four follow-up answers in order. Each consecutive pair replaces the two entries for `both-delivered` for a repeat. The saved files omit machine and job identifiers.
+
+Use `--packets` to inspect the fictional prompts offline. The script compares the original check still used for Work with the extended Personal check, and verifies that the messages match. Only `--live` on the queue host requests fresh answers, one at a time, using 16 subscription jobs. Save its JSON lines outside the app directory. The scorer rejects incomplete pairs and changes of model, runner or effort.
 
 ## Further work
 
@@ -48,4 +67,4 @@ Start with a disposable result such as meeting preparation that still refers to 
 
 An uncertain email send is a different problem. Check the existing effect receipt and destination before considering a retry. Never resend merely because the worker timed out. Keep changes to prompts, models, code, permissions and external actions subject to review. A proposed fix should include its failing example, comparison results and a way to revert it.
 
-**Next trial.** Compare these cases in pairs. Ask for one document or both, then provide one. Ask for an invitation or a booking, then provide the invitation. In each pair the same message should complete only the narrower request. Include successful delivery of both documents and a confirmed booking as controls. Review any false closures and any missed completions before adopting a change.
+**Next trial.** Test the initial reader and later chat review on independent cases involving compound requests, partial answers and a change of speaker. Keep the same evidence for each comparison. Include examples where a narrower request really is complete. Compare the resulting actions and the number of questions Douglas would have to answer.
