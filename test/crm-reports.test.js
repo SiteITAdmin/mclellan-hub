@@ -307,3 +307,101 @@ test('authenticated Quick brief routes support review, exact download, manual pa
   assert.equal(await (await fetch(base+url+'/download')).text(),row.question);
  } finally { await new Promise(resolve=>server.close(resolve)); }
 });
+
+test('Quick brief includes up to 100 newest facts, reserves task budget, and orders facts and sources chronologically with UTC timestamps', () => {
+ const quick = require('../lib/crm/quick-brief');
+ const p = review.createProject('work', 'Chronology project');
+ // 1. 30 facts (>24) are all included in chronological ascending order with UTC timestamps,
+ //    including two same-day facts 1 minute apart and a fact with two sources at different times.
+ for (let i = 1; i <= 28; i++) {
+  const ts = new Date(Date.parse('2026-11-01T08:00:00Z') + i * 3600 * 1000).toISOString();
+  fact(p, `Update #${String(i).padStart(2, '0')}`, ts);
+ }
+ const qFact = fact(p, 'Question asked at 09:34.', '2026-11-12T09:34:00Z');
+ const rFact = fact(p, 'Reply confirming option B at 09:35.', '2026-11-12T09:35:00Z');
+ // Attach an earlier second source to rFact so rFact has two sources to verify ascending source order.
+ const earlierSrc = sources.admitSource({
+  space: 'work', kind: 'email', origin: 'report-test', externalId: 'earlier-src',
+  title: 'Earlier email', text: 'Earlier email quote', occurredAt: Date.parse('2026-11-12T09:30:00Z') / 1000,
+ }).source;
+ db.crm().prepare("UPDATE sources SET atomise_status='done' WHERE id=?").run(earlierSrc.id);
+ db.crm().prepare('INSERT INTO atom_sources(atom_id,source_id,quote,quote_verified) VALUES(?,?,?,1)')
+  .run(rFact.atom.id, earlierSrc.id, 'Earlier email quote');
+
+ const row30 = quick.create('work', p.id, T);
+ assert.equal(row30.request_key, 'quick-rolling-21-days-v2');
+ const ev30 = JSON.parse(row30.evidence);
+ const factEv30 = ev30.filter(e => e.type === 'fact');
+ assert.equal(factEv30.length, 30);
+ assert.equal(JSON.parse(row30.coverage).matchingFacts, 30);
+ assert.equal(JSON.parse(row30.coverage).includedFacts, 30);
+ // Verify chronological ascending order (oldest -> newest) and QB-1..QB-30 keys.
+ for (let i = 0; i < factEv30.length; i++) {
+  assert.equal(factEv30[i].key, `QB-${i + 1}`);
+  assert.match(factEv30[i].recorded, /^\d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC$/);
+  if (i > 0) assert.ok(factEv30[i - 1].recorded <= factEv30[i].recorded);
+ }
+ // Same-day 09:34 question precedes 09:35 reply with distinct UTC timestamps.
+ assert.equal(factEv30[28].id, qFact.atom.id);
+ assert.equal(factEv30[28].recorded, '2026-11-12 09:34 UTC');
+ assert.equal(factEv30[29].id, rFact.atom.id);
+ assert.equal(factEv30[29].recorded, '2026-11-12 09:35 UTC');
+ // Fact sources ordered chronologically ascending (09:30 before 09:35).
+ assert.equal(factEv30[29].sources.length, 2);
+ assert.ok(factEv30[29].sources[0].occurred_at < factEv30[29].sources[1].occurred_at);
+ // Prompt snapshot uses `at: 'YYYY-MM-DD HH:MM UTC'` (not `date`) and includes chronology/citation guidance.
+ const snapshotJson = JSON.parse(row30.question.slice(row30.question.indexOf('\nSnapshot:\n') + '\nSnapshot:\n'.length));
+ assert.equal(snapshotJson.evidence[28].recorded, '2026-11-12 09:34 UTC');
+ assert.equal(snapshotJson.evidence[28].sources[0].at, '2026-11-12 09:34 UTC');
+ assert.equal(snapshotJson.evidence[28].sources[0].date, undefined);
+ assert.deepEqual(snapshotJson.evidence[29].sources.map(s => s.at), ['2026-11-12 09:30 UTC', '2026-11-12 09:35 UTC']);
+ assert.match(row30.question, /chronologically \(oldest first\) with UTC timestamps/i);
+ assert.match(row30.question, /cite only the specific evidence keys that directly support claims/i);
+
+ // Regular report keeps YYYY-MM-DD recorded date and narrativeEvidence `date` field.
+ const q = queue();
+ const reg = reports.create('work', { kind: 'weekly', anchor: '2026-11-13', projectId: p.id }, { jobs: q, t: T });
+ const regPacket = JSON.parse(q.sent[0].payload.userPrompt);
+ const regQ = regPacket.evidence.find(e => e.id === qFact.atom.id);
+ assert.equal(regQ.recorded, '2026-11-12');
+ assert.equal(regQ.sources[0].date, '2026-11-12');
+ assert.equal(regQ.sources[0].at, undefined);
+
+ // 2. >100 facts (105 total): keeps newest 100, drops 5 oldest, still ordered oldest -> newest.
+ const p105 = review.createProject('work', 'High volume project');
+ for (let i = 1; i <= 105; i++) {
+  const ts = new Date(Date.parse('2026-11-01T00:00:00Z') + i * 600 * 1000).toISOString();
+  fact(p105, `HV fact ${String(i).padStart(3, '0')}`, ts);
+ }
+ const row105 = quick.create('work', p105.id, T);
+ const ev105 = JSON.parse(row105.evidence).filter(e => e.type === 'fact');
+ assert.equal(JSON.parse(row105.coverage).matchingFacts, 105);
+ assert.equal(JSON.parse(row105.coverage).includedFacts, 100);
+ assert.equal(ev105.length, 100);
+ assert.equal(ev105[0].key, 'QB-1');
+ assert.equal(ev105[0].text, 'HV fact 006');
+ assert.equal(ev105[99].key, 'QB-100');
+ assert.equal(ev105[99].text, 'HV fact 105');
+
+ // 3. Budget pressure (>85,000 chars): reserves all 12 filed tasks first and drops oldest facts rather than newest.
+ const pBig = review.createProject('work', 'Heavy project');
+ for (let i = 1; i <= 12; i++) {
+  const tsk = tasks.create('work', { title: `Filed task ${i}`, context: { projectId: pBig.id } });
+  db.crm().prepare('UPDATE tasks SET created_at=? WHERE id=?').run(T - 100, tsk.id);
+ }
+ const pad = 'x'.repeat(580);
+ for (let i = 1; i <= 100; i++) {
+  const ts = new Date(Date.parse('2026-11-01T00:00:00Z') + i * 600 * 1000).toISOString();
+  const label = `Big ${String(i).padStart(3, '0')} ${pad}`;
+  fact(pBig, label, ts);
+ }
+ const rowBig = quick.create('work', pBig.id, T);
+ const evBig = JSON.parse(rowBig.evidence);
+ assert.ok(rowBig.evidence.length <= 85000);
+ const bigTasks = evBig.filter(e => e.type === 'task');
+ const bigFacts = evBig.filter(e => e.type === 'fact');
+ assert.equal(bigTasks.length, 12);
+ assert.ok(bigFacts.length > 0 && bigFacts.length < 100);
+ assert.ok(bigFacts[bigFacts.length - 1].text.startsWith('Big 100 '), 'newest fact is preserved under budget pressure');
+ assert.ok(!bigFacts[0].text.startsWith('Big 001 '), 'oldest facts are dropped under budget pressure');
+});
