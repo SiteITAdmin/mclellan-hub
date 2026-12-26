@@ -940,11 +940,56 @@ router.post('/crm/:space/calendar/:action', spaceParam, requireSameOrigin, write
 });
 
 const reports = require('../lib/crm/reports');
+const quickBrief = require('../lib/crm/quick-brief');
+const briefProjectPath = (space, projectId) => `/crm/${space}/projects/${encodeURIComponent(projectId)}/quick-brief`;
+const briefPath = row => `${briefProjectPath(row.space, row.project_id)}/${encodeURIComponent(row.id)}`;
+const briefProjectRoute = '/crm/:space/projects/:projectId/quick-brief';
+const briefRoute = `${briefProjectRoute}/:briefId`;
+
+function renderBrief(res, row, error = '', draft = '') {
+  res.set('Cache-Control', 'no-store').render('crm/quick-brief', {
+    page: 'projects', title: row.title, brief: quickBrief.shown(row), url: briefPath(row),
+    error, draft, replyLimit: quickBrief.REPLY_LIMIT,
+  });
+}
+
+router.post(briefProjectRoute, spaceParam, requireSameOrigin, writeLimiter, (req, res) => {
+  const row = quickBrief.create(req.params.space, req.params.projectId);
+  if (!row) return res.status(404).send('Project not found');
+  res.redirect(303, briefPath(row));
+});
+
+router.get(briefRoute, spaceParam, (req, res) => {
+  const row = quickBrief.get(req.params.space, req.params.projectId, req.params.briefId);
+  if (!row) return res.status(404).send('Quick brief not found');
+  renderBrief(res, row);
+});
+
+router.get(`${briefRoute}/download`, spaceParam, (req, res) => {
+  const row = quickBrief.get(req.params.space, req.params.projectId, req.params.briefId);
+  if (!row) return res.status(404).send('Quick brief not found');
+  res.set('Cache-Control', 'no-store').attachment(`quick-brief-packet-${row.date_to}.md`).type('text/markdown').send(row.question);
+});
+
+router.post(briefRoute, spaceParam, requireSameOrigin, writeLimiter, (req, res) => {
+  const { space, projectId, briefId } = req.params;
+  const row = quickBrief.get(space, projectId, briefId);
+  if (!row) return res.status(404).send('Quick brief not found');
+  const draft = req.body?.reply;
+  try {
+    const saved = quickBrief.save(space, projectId, briefId, draft);
+    if (!saved) return res.status(409).send('This packet has no evidence to brief.');
+    res.redirect(303, briefPath(saved));
+  } catch (e) {
+    renderBrief(res.status(400), row, e.message, typeof draft === 'string' ? draft.slice(0, quickBrief.REPLY_LIMIT) : '');
+  }
+});
+
 function reportForm(req, res, values = req.query, error = '') {
   const projects = crm().prepare('SELECT id,name FROM projects WHERE space=? ORDER BY name COLLATE NOCASE').all(req.params.space);
   const projectId = typeof values.projectId === 'string' ? values.projectId : '';
   if (projectId && !projects.some(p => p.id === projectId)) return res.status(404).send('Project not found');
-  const recent = reports.list(req.params.space, projectId).map(r => (r.status === 'waiting' ? reports.collect(reports.get(r.id, req.params.space)) : r));
+  const recent = reports.list(req.params.space, projectId).map(r => (r.status === 'waiting' && r.kind !== 'quick' ? reports.collect(reports.get(r.id, req.params.space)) : r));
   res.render('crm/reports', { page:'reports', title:'Reports', projects, recent, values, error, today:planner.local(Math.floor(Date.now()/1000)).date });
 }
 router.get('/crm/:space/reports', spaceParam, (req,res) => reportForm(req,res));
@@ -955,12 +1000,14 @@ router.post('/crm/:space/reports', spaceParam, requireSameOrigin, writeLimiter, 
 router.get('/crm/:space/reports/:id', spaceParam, (req,res) => {
   const row = reports.get(req.params.id,req.params.space);
   if (!row) return res.status(404).send('Not found');
+  if (row.kind === 'quick') return row.project_id ? res.redirect(briefPath(row)) : res.status(404).send('Project not found');
   const report = reports.shown(reports.collect(row));
   res.render('crm/report', {page:'reports',title:report.title,report});
 });
 router.get('/crm/:space/reports/:id/download', spaceParam, (req,res) => {
   const row = reports.get(req.params.id,req.params.space);
   if (!row) return res.status(404).send('Not found');
+  if (row.kind === 'quick') return row.project_id ? res.redirect(briefPath(row) + '/download') : res.status(404).send('Project not found');
   const report = reports.collect(row);
   if (report.status !== 'done') return res.status(409).send('The report is not ready');
   res.attachment(`report-${report.date_to}.txt`).type('text/plain').send(reports.text(report));

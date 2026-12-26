@@ -192,3 +192,99 @@ test('a failed rewrite keeps the previous report on show, and a later success cl
  const fresh=reports.create('work',{kind:'topic',question:'roster access position',anchor:'2026-11-13'},{jobs:q,t:T+6});
  q.job={status:'failed',error:'boom'}; assert.equal(reports.collect(fresh,{jobs:q,t:T+7}).status,'failed','a first attempt with nothing to show still fails visibly');
 });
+
+test('Quick brief freezes strict project evidence, validates manual replies and advances from the saved snapshot cutoff', () => {
+ const quick = require('../lib/crm/quick-brief');
+ const f = fixture();
+ const other = review.createProject('work','Other project');
+ const empty = quick.create('work',other.id,T);
+ assert.equal(quick.shown(empty).result.empty,true);
+ assert.equal(quick.save('work',other.id,empty.id,'{}',T),null);
+ assert.equal(quick.create('personal',f.p.id,T),null);
+ const task = tasks.create('work',{title:'Confirm E7 availability',context:{projectId:f.p.id}});
+ const unfiled = tasks.create('work',{title:'Unfiled task'});
+ db.crm().prepare('UPDATE tasks SET created_at=? WHERE id IN (?,?)').run(T-60,task.id,unfiled.id);
+ const sensitive = fact(f.p,'E3 planning at https://example.test/only-here with owner@example.test.','2026-11-12T10:00:00Z');
+ const row = quick.create('work',f.p.id,T);
+ assert.deepEqual([row.status,row.job_id],['waiting',null]);
+ assert.equal(JSON.parse(row.coverage).start,T-7*86400);
+ assert.equal(quick.create('work',f.p.id,T+1).id,row.id);
+ assert.doesNotMatch(row.question,/PRIVATE|HELD|Future|payroll|Unfiled task|example\.test/);
+ for (const id of [f.source.id,f.atom.id,sensitive.source.id,sensitive.atom.id,task.id]) assert.ok(!row.question.includes(id));
+ assert.match(row.question,/older background/);
+ assert.match(row.question,/Confirm E7 availability/);
+ assert.equal(reports.collect(row,{jobs:{getJob(){assert.fail('manual brief looked for a job');}}}),row);
+ assert.throws(()=>reports.rewrite(row.id,'work',{jobs:queue(),t:T}),/manually pasted/);
+ const key=JSON.parse(row.evidence).find(e=>e.id===f.atom.id).key;
+ assert.match(key,/^QB-\d+$/);
+ const packet=JSON.parse(row.question.match(/^\{"packet".*\}$/m)[0]).packet;
+ const reply={packet,spoken:'E3 access was approved.',manager:'Confirm E7 availability.',sources:[key]};
+ assert.equal(quick.save('work',other.id,row.id,JSON.stringify(reply),T+60),null);
+ for (const [body,error] of [
+  ['not json',/complete JSON/], [JSON.stringify({...reply,packet:'wrong'}),/does not match/],
+  [JSON.stringify({...reply,sources:['QB-999']}),/evidence keys/], [JSON.stringify({...reply,spoken:`See ${key}`}),/sources only/],
+  [' '.repeat(8001),/8,000/],
+ ]) {
+  assert.throws(()=>quick.save('work',f.p.id,row.id,body,T+60),error);
+  assert.equal(reports.get(row.id,'work').status,'waiting');
+ }
+ const saved=quick.save('work',f.p.id,row.id,'```json\n'+JSON.stringify(reply)+'\n```',T+60);
+ assert.deepEqual(quick.shown(saved).result, {spoken:reply.spoken,manager:reply.manager,sources:[key]});
+ assert.equal(quick.shown(saved).citations[0].sources[0].id,f.source.id);
+ assert.equal(quick.save('work',f.p.id,row.id,JSON.stringify(reply),T+61).finished_at,T+60);
+ assert.throws(()=>quick.save('work',f.p.id,row.id,JSON.stringify({...reply,manager:'Different reply'}),T+61),/already has/);
+ fact(f.p,'An update arrived while the reply was pending.','2026-11-13T12:00:10Z');
+ const next=quick.create('work',f.p.id,T+100);
+ assert.equal(JSON.parse(next.coverage).start,T+1);
+ assert.equal(JSON.parse(next.evidence).find(e=>e.text.includes('while the reply')).period,'within period');
+ assert.equal(reports.get(saved.id,'work').question,row.question);
+ assert.equal(quick.create('work',f.p.id,T+699).id,next.id);
+ const fresh=quick.create('work',f.p.id,T+700);
+ assert.notEqual(fresh.id,next.id);
+ assert.equal(quick.get('work',f.p.id,next.id).question,next.question);
+ assert.equal(require('../lib/db').hub().prepare('SELECT count(*) AS n FROM subscription_agent_jobs').get().n,0);
+});
+
+test('authenticated Quick brief routes support review, exact download, manual paste and report history', async () => {
+ const f=fixture(), other=review.createProject('work','Other project');
+ const express=require('express'), app=express();
+ app.set('view engine','ejs'); app.set('views',path.join(__dirname,'..','views')); app.use(express.urlencoded({extended:true}));
+ app.use((req,res,next)=>{req.portfolioUser='douglas';req.session={adminUser:req.headers['x-test-auth']==='no'?'':'douglas'};next();});
+ app.use(require('../routes/crm')); const server=app.listen(0),base=`http://127.0.0.1:${server.address().port}`;
+ const root=`/crm/work/projects/${f.p.id}`, start=root+'/quick-brief';
+ const post=(url, reply='', origin=base, auth='yes')=>fetch(base+url,{method:'POST',redirect:'manual',headers:{origin,'x-test-auth':auth},body:new URLSearchParams({reply})});
+ try {
+  assert.match(await (await fetch(base+root)).text(),/Quick brief/);
+  assert.equal((await post(start,'',base,'no')).status,302);
+  assert.equal((await post(start,'','https://evil.test')).status,403);
+  const created=await post(start);
+  assert.equal(created.status,303);
+  const url=created.headers.get('location'), id=url.split('/').pop();
+  const row=reports.get(id,'work');
+  const page=await fetch(base+url); assert.equal(page.status,200);
+  assert.match(await page.text(),/Copy packet[\s\S]*https:\/\/t3\.chat\/[\s\S]*Paste the complete JSON/);
+  assert.equal((await fetch(base+url.replace('/work/','/personal/'))).status,404);
+  assert.equal((await fetch(base+url.replace(f.p.id,other.id))).status,404);
+  assert.equal((await post(url.replace(f.p.id,other.id))).status,404);
+  assert.equal((await post(url,'','https://evil.test')).status,403);
+  const bad=await post(url,'<script>bad()</script>');
+  assert.equal(bad.status,400);
+  const badHtml=await bad.text();
+  assert.match(badHtml,/complete JSON object/);
+  assert.match(badHtml,/&lt;script&gt;bad/);
+  assert.match(await (await fetch(base+'/crm/work/reports')).text(),/Awaiting pasted reply/);
+  const download=await fetch(base+url+'/download');
+  assert.match(download.headers.get('content-disposition'),/\.md/);
+  assert.equal(await download.text(),row.question);
+  const packet=JSON.parse(row.question.match(/^\{"packet".*\}$/m)[0]).packet;
+  const evidence=JSON.parse(row.evidence)[0];
+  const saved=await post(url,JSON.stringify({packet,spoken:'<script>bad()</script> E3 access was approved.',manager:'Confirm E7 availability.',sources:[evidence.key]}));
+  assert.equal(saved.status,303);
+  const historical=await fetch(base+`/crm/work/reports/${id}`,{redirect:'manual'});
+  assert.equal(historical.headers.get('location'),url);
+  const html=await (await fetch(base+url)).text();
+  assert.match(html,/Spoken update[\s\S]*&lt;script&gt;bad[\s\S]*Manager note[\s\S]*Sources[\s\S]*\/crm\/work\/sources\//);
+  assert.doesNotMatch(html.slice(html.indexOf('Spoken update'),html.indexOf('Evidence packet')),/QB-\d+|<script>bad/);
+  assert.equal(await (await fetch(base+url+'/download')).text(),row.question);
+ } finally { await new Promise(resolve=>server.close(resolve)); }
+});

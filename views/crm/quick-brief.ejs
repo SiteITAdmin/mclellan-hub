@@ -1,0 +1,73 @@
+<%- include('_top') %>
+<% const projectUrl = '/crm/' + space + '/projects/' + encodeURIComponent(brief.project_id); %>
+<div class="crumbs"><a href="<%= projectUrl %>">Project</a> / <a href="/crm/<%= space %>/reports?projectId=<%= encodeURIComponent(brief.project_id) %>">Report history</a></div>
+<div class="title-row"><div>
+  <h1><%= brief.title %></h1>
+  <p class="subline">Snapshot from <%= new Date(brief.coverage.start * 1000).toISOString().replace('T', ' ').slice(0, 19) %> UTC through <%= new Date(brief.coverage.cutoff * 1000).toISOString().replace('T', ' ').slice(0, 19) %> UTC</p>
+</div></div>
+<% if (error) { %><p class="flash bad" role="alert"><%= error %></p><% } %>
+<% if (brief.result.empty) { %>
+<section class="grid first"><div class="panel s12"><h2>No eligible evidence</h2><p>The snapshot has no eligible project facts or filed tasks. Activity may have occurred outside the captured records.</p></div></section>
+<% } else if (brief.status === 'done') { %>
+<section class="grid first"><article class="panel s12 list">
+  <div><h2>Spoken update</h2><p style="white-space:pre-wrap"><%= brief.result.spoken %></p></div>
+  <div><h2>Manager note</h2><p style="white-space:pre-wrap"><%= brief.result.manager %></p></div>
+  <div><h2>Sources</h2><ul>
+  <% for (const item of brief.citations) { %>
+    <% if (item.type === 'task') { %>
+      <li><a href="/crm/<%= space %>/tasks/<%= encodeURIComponent(item.id) %>"><%= item.text %></a> · Task at snapshot time</li>
+    <% } else { %>
+      <li><%= item.text %><ul>
+        <% for (const source of item.sources) { %>
+          <li><a href="/crm/<%= space %>/sources/<%= encodeURIComponent(source.id) %>"><%= source.title || source.kind %></a> · <%= fmt(source.occurred_at) %><% if (source.quote) { %> · “<%= source.quote %>”<% } %></li>
+        <% } %>
+      </ul></li>
+    <% } %>
+  <% } %>
+  </ul></div>
+</article></section>
+<% } %>
+<section class="grid <%= brief.status === 'waiting' ? 'first' : '' %>"><div class="panel s12 list">
+  <h2>Evidence packet</h2>
+  <% if (brief.coverage.includedFacts < brief.coverage.matchingFacts) { %><p class="subline">The packet includes <%= brief.coverage.includedFacts %> of <%= brief.coverage.matchingFacts %> eligible facts recorded in the period.</p><% } %>
+  <% if (!brief.result.empty) { %><p>Review the exact text below for sensitive project details before sharing it. Copy the packet, then open T3 Chat and paste it there.</p><% } %>
+  <details <%= brief.status === 'waiting' ? 'open' : '' %>>
+    <summary>Review packet</summary>
+    <pre id="brief-packet" tabindex="0" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:30rem;overflow:auto"><%= brief.question %></pre>
+  </details>
+  <div class="form-row">
+    <button class="btn" type="button" id="copy-brief-packet">Copy packet</button>
+    <a class="btn" href="<%= url %>/download">Download Markdown</a>
+    <% if (!brief.result.empty) { %><a class="btn" href="https://t3.chat/" target="_blank" rel="noopener noreferrer">Open T3 Chat</a><% } %>
+    <span id="brief-copy-status" role="status"></span>
+  </div>
+</div></section>
+<% if (brief.status === 'waiting') { %>
+<section class="grid"><div class="panel s12">
+  <h2>Save the reply</h2>
+  <form method="post" action="<%= url %>" class="list">
+    <div class="field"><label for="brief-reply">Paste the complete JSON reply from T3 Chat</label>
+    <textarea class="textarea" id="brief-reply" name="reply" rows="8" maxlength="<%= replyLimit %>" required><%= draft %></textarea></div>
+    <div><button class="btn primary" type="submit">Save brief</button></div>
+  </form>
+</div></section>
+<% } %>
+<script>
+document.getElementById('copy-brief-packet').addEventListener('click', async () => {
+  const packet = document.getElementById('brief-packet');
+  const status = document.getElementById('brief-copy-status');
+  try {
+    await navigator.clipboard.writeText(packet.textContent);
+    status.textContent = 'Copied packet.';
+  } catch {
+    packet.closest('details').open = true;
+    const selection = window.getSelection();
+    const range = document.createRange();
+    range.selectNodeContents(packet);
+    selection.removeAllRanges();
+    selection.addRange(range);
+    status.textContent = 'Packet selected. Use your device’s copy command.';
+  }
+});
+</script>
+<%- include('_bottom') %>
