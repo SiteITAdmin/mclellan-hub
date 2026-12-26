@@ -193,7 +193,7 @@ test('a failed rewrite keeps the previous report on show, and a later success cl
  q.job={status:'failed',error:'boom'}; assert.equal(reports.collect(fresh,{jobs:q,t:T+7}).status,'failed','a first attempt with nothing to show still fails visibly');
 });
 
-test('Quick brief freezes strict project evidence, validates manual replies and advances from the saved snapshot cutoff', () => {
+test('Quick brief freezes three weeks of project evidence and validates manual replies', () => {
  const quick = require('../lib/crm/quick-brief');
  const f = fixture();
  const other = review.createProject('work','Other project');
@@ -203,16 +203,17 @@ test('Quick brief freezes strict project evidence, validates manual replies and 
  assert.equal(quick.create('personal',f.p.id,T),null);
  const task = tasks.create('work',{title:'Confirm E7 availability',context:{projectId:f.p.id}});
  const unfiled = tasks.create('work',{title:'Unfiled task'});
- db.crm().prepare('UPDATE tasks SET created_at=? WHERE id IN (?,?)').run(T-60,task.id,unfiled.id);
+ db.crm().prepare('UPDATE tasks SET created_at=? WHERE id IN (?,?)').run(T-30*86400,task.id,unfiled.id);
  const sensitive = fact(f.p,'E3 planning at https://example.test/only-here with owner@example.test.','2026-11-12T10:00:00Z');
  const row = quick.create('work',f.p.id,T);
  assert.deepEqual([row.status,row.job_id],['waiting',null]);
- assert.equal(JSON.parse(row.coverage).start,T-7*86400);
+ assert.equal(JSON.parse(row.coverage).start,T-21*86400);
  assert.equal(quick.create('work',f.p.id,T+1).id,row.id);
  assert.doesNotMatch(row.question,/PRIVATE|HELD|Future|payroll|Unfiled task|example\.test/);
  for (const id of [f.source.id,f.atom.id,sensitive.source.id,sensitive.atom.id,task.id]) assert.ok(!row.question.includes(id));
- assert.match(row.question,/older background/);
+ assert.doesNotMatch(row.question,/older background|still needed approval in October/);
  assert.match(row.question,/Confirm E7 availability/);
+ assert.match(row.question,/current task state only/);
  assert.equal(reports.collect(row,{jobs:{getJob(){assert.fail('manual brief looked for a job');}}}),row);
  assert.throws(()=>reports.rewrite(row.id,'work',{jobs:queue(),t:T}),/manually pasted/);
  const key=JSON.parse(row.evidence).find(e=>e.id===f.atom.id).key;
@@ -233,9 +234,26 @@ test('Quick brief freezes strict project evidence, validates manual replies and 
  assert.equal(quick.shown(saved).citations[0].sources[0].id,f.source.id);
  assert.equal(quick.save('work',f.p.id,row.id,JSON.stringify(reply),T+61).finished_at,T+60);
  assert.throws(()=>quick.save('work',f.p.id,row.id,JSON.stringify({...reply,manager:'Different reply'}),T+61),/already has/);
+ assert.equal(quick.create('work',f.p.id,T).id,saved.id);
+ db.crm().prepare('UPDATE reports SET request_key=id WHERE id=?').run(saved.id);
+ const replacement = quick.create('work',f.p.id,T);
+ assert.notEqual(replacement.id,saved.id,'same-second saved old policy is skipped');
+ db.crm().prepare('UPDATE reports SET request_key=id WHERE id=?').run(replacement.id);
+
+ fact(f.p,'Update exactly at the lower boundary.','2026-10-23T12:01:40Z');
+ fact(f.p,'Update just before the lower boundary.','2026-10-23T12:01:39Z');
+ const oldSource = fact(f.p,'Update supported only by an outside-period source.','2026-11-12T10:00:00Z');
+ db.crm().prepare('UPDATE sources SET occurred_at=? WHERE id=?').run(T-21*86400+99,oldSource.source.id);
  fact(f.p,'An update arrived while the reply was pending.','2026-11-13T12:00:10Z');
+ fact(f.p,'Update exactly at the snapshot cutoff.','2026-11-13T12:01:40Z');
+ fact(f.p,'Update after the snapshot cutoff.','2026-11-13T12:01:41Z');
  const next=quick.create('work',f.p.id,T+100);
- assert.equal(JSON.parse(next.coverage).start,T+1);
+ assert.notEqual(next.id,replacement.id,'recent old-policy pending packet is skipped');
+ assert.equal(JSON.parse(next.coverage).start,T+100-21*86400);
+ assert.equal(JSON.parse(next.coverage).cutoff,T+100);
+ assert.match(next.question,/exactly at the lower boundary/);
+ assert.match(next.question,/exactly at the snapshot cutoff/);
+ assert.doesNotMatch(next.question,/just before the lower boundary|outside-period source|after the snapshot cutoff/);
  assert.equal(JSON.parse(next.evidence).find(e=>e.text.includes('while the reply')).period,'within period');
  assert.equal(reports.get(saved.id,'work').question,row.question);
  assert.equal(quick.create('work',f.p.id,T+699).id,next.id);
@@ -247,6 +265,7 @@ test('Quick brief freezes strict project evidence, validates manual replies and 
 
 test('authenticated Quick brief routes support review, exact download, manual paste and report history', async () => {
  const f=fixture(), other=review.createProject('work','Other project');
+ fact(f.p,'Recent roster access update.',new Date(Date.now()-86400*1000).toISOString());
  const express=require('express'), app=express();
  app.set('view engine','ejs'); app.set('views',path.join(__dirname,'..','views')); app.use(express.urlencoded({extended:true}));
  app.use((req,res,next)=>{req.portfolioUser='douglas';req.session={adminUser:req.headers['x-test-auth']==='no'?'':'douglas'};next();});
