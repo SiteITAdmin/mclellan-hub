@@ -214,6 +214,10 @@ test('Quick brief freezes three weeks of project evidence and validates manual r
  assert.doesNotMatch(row.question,/older background|still needed approval in October/);
  assert.match(row.question,/Confirm E7 availability/);
  assert.match(row.question,/current task state only/);
+ assert.match(row.question,/Write a short spoken update and a short manager note/);
+ assert.doesNotMatch(row.question,/60 seconds/i);
+ assert.match(row.question,/neutral, matter-of-fact third-person tone/);
+ assert.match(row.question,/do not use first-person pronouns/);
  assert.equal(reports.collect(row,{jobs:{getJob(){assert.fail('manual brief looked for a job');}}}),row);
  assert.throws(()=>reports.rewrite(row.id,'work',{jobs:queue(),t:T}),/manually pasted/);
  const key=JSON.parse(row.evidence).find(e=>e.id===f.atom.id).key;
@@ -224,7 +228,8 @@ test('Quick brief freezes three weeks of project evidence and validates manual r
  for (const [body,error] of [
   ['not json',/complete JSON/], [JSON.stringify({...reply,packet:'wrong'}),/does not match/],
   [JSON.stringify({...reply,sources:['QB-999']}),/evidence keys/], [JSON.stringify({...reply,spoken:`See ${key}`}),/sources only/],
-  [' '.repeat(8001),/8,000/],
+  [JSON.stringify({...reply,spoken:'   '}),/spoken update and manager note/],
+  [JSON.stringify({...reply,manager:''}),/spoken update and manager note/],
  ]) {
   assert.throws(()=>quick.save('work',f.p.id,row.id,body,T+60),error);
   assert.equal(reports.get(row.id,'work').status,'waiting');
@@ -260,6 +265,17 @@ test('Quick brief freezes three weeks of project evidence and validates manual r
  const fresh=quick.create('work',f.p.id,T+700);
  assert.notEqual(fresh.id,next.id);
  assert.equal(quick.get('work',f.p.id,next.id).question,next.question);
+ const longKey = JSON.parse(fresh.evidence).find(e => e.id === f.atom.id).key;
+ const longPacket = JSON.parse(fresh.question.match(/^\{"packet".*\}$/m)[0]).packet;
+ const longSpoken = 'The project completed the access phase. '.repeat(120).trim();
+ const longManager = 'The project is waiting for confirmation of E7 availability. '.repeat(70).trim();
+ const longBody = JSON.stringify({ packet: longPacket, spoken: longSpoken, manager: longManager, sources: [longKey] });
+ assert.ok(longSpoken.length > 1600);
+ assert.ok(longManager.length > 1000);
+ assert.ok(longBody.length > 8000);
+ const savedLong = quick.save('work', f.p.id, fresh.id, longBody, T + 710);
+ assert.equal(savedLong.status, 'done');
+ assert.deepEqual(quick.shown(savedLong).result, { spoken: longSpoken, manager: longManager, sources: [longKey] });
  assert.equal(require('../lib/db').hub().prepare('SELECT count(*) AS n FROM subscription_agent_jobs').get().n,0);
 });
 
@@ -281,7 +297,9 @@ test('authenticated Quick brief routes support review, exact download, manual pa
   const url=created.headers.get('location'), id=url.split('/').pop();
   const row=reports.get(id,'work');
   const page=await fetch(base+url); assert.equal(page.status,200);
-  assert.match(await page.text(),/Copy packet[\s\S]*https:\/\/t3\.chat\/[\s\S]*Paste the complete JSON/);
+  const pageHtml=await page.text();
+  assert.match(pageHtml,/Copy packet[\s\S]*https:\/\/t3\.chat\/[\s\S]*Paste the complete JSON/);
+  assert.doesNotMatch(pageHtml,/id="brief-reply"[^>]*maxlength=/);
   assert.equal((await fetch(base+url.replace('/work/','/personal/'))).status,404);
   assert.equal((await fetch(base+url.replace(f.p.id,other.id))).status,404);
   assert.equal((await post(url.replace(f.p.id,other.id))).status,404);
@@ -329,7 +347,7 @@ test('Quick brief includes up to 100 newest facts, reserves task budget, and ord
   .run(rFact.atom.id, earlierSrc.id, 'Earlier email quote');
 
  const row30 = quick.create('work', p.id, T);
- assert.equal(row30.request_key, 'quick-rolling-21-days-v2');
+ assert.equal(row30.request_key, 'quick-rolling-21-days-v3');
  const ev30 = JSON.parse(row30.evidence);
  const factEv30 = ev30.filter(e => e.type === 'fact');
  assert.equal(factEv30.length, 30);

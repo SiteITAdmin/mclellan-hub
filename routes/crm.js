@@ -949,7 +949,7 @@ const briefRoute = `${briefProjectRoute}/:briefId`;
 function renderBrief(res, row, error = '', draft = '') {
   res.set('Cache-Control', 'no-store').render('crm/quick-brief', {
     page: 'projects', title: row.title, brief: quickBrief.shown(row), url: briefPath(row),
-    error, draft, replyLimit: quickBrief.REPLY_LIMIT,
+    error, draft,
   });
 }
 
@@ -981,7 +981,7 @@ router.post(briefRoute, spaceParam, requireSameOrigin, writeLimiter, (req, res) 
     if (!saved) return res.status(409).send('This packet has no evidence to brief.');
     res.redirect(303, briefPath(saved));
   } catch (e) {
-    renderBrief(res.status(400), row, e.message, typeof draft === 'string' ? draft.slice(0, quickBrief.REPLY_LIMIT) : '');
+    renderBrief(res.status(400), row, e.message, typeof draft === 'string' ? draft : '');
   }
 });
 
