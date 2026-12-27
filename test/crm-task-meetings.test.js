@@ -35,10 +35,22 @@ test('due the next working day after the meeting', () => {
   assert.equal(waits.dueAfter(at('2026-11-18', '23:30')), '2026-11-19', 'late evening still counts as that day in Dublin');
 });
 
-test('Work meeting follow-up skips Ireland public holidays and marked annual leave', () => {
+test('linked follow-ups use the task space for public holidays and Monday carryovers', () => {
+  const work = mk('Write up the decision');
+  const personal = tasks.create('personal', { title: 'Send the notes' });
+  const t = at('2026-12-24', '08:00');
+  meeting('e1', 'Planning call', '2026-12-24');
+  assert.equal(waits.link(work.id, 'e1', t).due, '2026-12-29');
+  assert.equal(waits.link(personal.id, 'e1', t).due, '2026-12-25');
+  assert.equal(waits.dueAfter(at('2026-12-25', '16:00'), 'personal'), '2026-12-26');
+  assert.equal(waits.dueAfter(at('2026-12-27', '10:00'), 'personal'), '2026-12-28');
+});
+
+test('marked annual leave blocks follow-ups in both spaces', () => {
   crm().prepare(`INSERT INTO calendar_events (id, calendar_id, space, title, start_at, end_at, all_day, solo)
     VALUES ('leave', 'primary', 'personal', 'Annual leave', ?, ?, 1, 1)`).run(at('2026-12-28', '00:00'), at('2026-12-30', '00:00'));
   assert.equal(waits.dueAfter(at('2026-12-24', '10:00')), '2026-12-30');
+  assert.equal(waits.dueAfter(at('2026-12-27', '10:00'), 'personal'), '2026-12-30');
 });
 
 test('a linked task is due after the meeting, planned only after it ends, and follows it when it moves', () => {

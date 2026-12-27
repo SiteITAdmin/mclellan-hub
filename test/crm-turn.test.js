@@ -131,19 +131,19 @@ test('a failed send is recorded, shows on Today, and is not retried the same day
   assert.equal((await turn.tick({ t: t + 120, mail: async () => 'x' })).waiting, 'already sent today');
 });
 
-test('public holidays and annual leave silence the reminder while the queue keeps updating', async () => {
+test('Work holidays, the following Monday and annual leave silence the work-inbox reminder while the queue keeps updating', async () => {
   seed();
   crm().prepare(`INSERT INTO calendar_events (id, calendar_id, space, title, start_at, end_at, all_day)
-    VALUES ('leave', 'primary', 'personal', 'Annual leave', ?, ?, 1)`).run(at('2026-12-28', 0), at('2026-12-30', 0));
+    VALUES ('leave', 'primary', 'personal', 'Annual leave', ?, ?, 1)`).run(at('2026-12-29', 0), at('2026-12-31', 0));
   const sent = [];
   const mail = async (_, message) => { sent.push(message); return 'gm1'; };
 
-  for (const date of ['2026-12-25', '2026-12-28', '2026-12-29']) {
+  for (const date of ['2026-12-25', '2026-12-28', '2026-12-29', '2026-12-30']) {
     assert.equal((await turn.tick({ t: at(date), mail })).waiting, 'day off');
     assert.ok(turn.cachedCount() > 0);
   }
   assert.equal(sent.length, 0);
-  await turn.tick({ t: at('2026-12-30'), mail });
+  await turn.tick({ t: at('2026-12-31'), mail });
   assert.equal(sent.length, 1);
 });
 

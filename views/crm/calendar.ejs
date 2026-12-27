@@ -11,7 +11,7 @@
    const pops = [];
    const own = days.flatMap(d => [...d.items.filter(i => i.type === 'event'), ...d.banners.map(b => ({ ...b, start: b.start_at, end: b.end_at }))].map(i => ({ ...i, date: d.date }))).filter((i, n, all) => all.findIndex(x => x.id === i.id) === n); %>
 <div class="title-row">
-  <div><h1>Calendar</h1><p class="subline"><%= label %>. Both your Work and Personal diaries are shown here. The Hub plans tasks on working days around your appointments and annual leave. Last planned <%= state.plannedAt ? ago(state.plannedAt) : 'not yet' %>. Google Calendar last updated <%= run?.last_ok ? ago(run.last_ok) : 'not yet' %>.</p></div>
+  <div><h1>Calendar</h1><p class="subline"><%= label %>. The Hub plans Work tasks on working days and can plan Personal tasks on public holidays. Both follow your appointments and annual leave. Last planned <%= state.plannedAt ? ago(state.plannedAt) : 'not yet' %>. Google Calendar last updated <%= run?.last_ok ? ago(run.last_ok) : 'not yet' %>.</p></div>
   <div class="form-row">
     <% if (earlier) { %><a class="btn small" href="/crm/<%= space %>/calendar?from=<%= earlier %>">Earlier</a><% } %>
     <% if (later) { %><a class="btn small" href="/crm/<%= space %>/calendar?from=<%= later %>">Later</a><% } %>

@@ -215,18 +215,20 @@ test('automatic Work briefing skips a public holiday and calendar leave while a 
   const at = iso => Date.parse(iso) / 1000;
   const christmas = at('2026-12-25T09:00:00Z');
   const monday = at('2026-12-28T09:00:00Z');
+  const tuesday = at('2026-12-29T09:00:00Z');
   assert.equal((await briefing.tick({ jobs, t: christmas })).started, false);
-  assert.equal((await briefing.tick({ jobs, t: monday })).started, true);
+  assert.equal((await briefing.tick({ jobs, t: monday })).started, false, 'observed holiday');
+  assert.equal((await briefing.tick({ jobs, t: tuesday })).started, true);
   const started = jobs.last().id;
   db.crm().prepare(`INSERT INTO calendar_events (id, calendar_id, space, title, start_at, end_at, all_day, solo)
-    VALUES ('leave', 'primary', 'personal', 'Annual leave', ?, ?, 1, 1)`).run(at('2026-12-28T00:00:00Z'), at('2026-12-30T00:00:00Z'));
-  assert.deepEqual(await briefing.tick({ jobs, t: monday + 60 }), { collected: { skipped: true }, started: false });
+    VALUES ('leave', 'primary', 'personal', 'Annual leave', ?, ?, 1, 1)`).run(at('2026-12-29T00:00:00Z'), at('2026-12-31T00:00:00Z'));
+  assert.deepEqual(await briefing.tick({ jobs, t: tuesday + 60 }), { collected: { skipped: true }, started: false });
   assert.equal(jobs.getJob(started).status, 'failed', 'the pending worker job is cancelled');
-  assert.equal((await briefing.tick({ jobs, t: monday + 86400 })).started, false, 'no automatic run on the next day of leave');
-  assert.equal(briefing.writeNow({ jobs, t: monday + 86400 }).trigger, 'manual');
+  assert.equal((await briefing.tick({ jobs, t: tuesday + 86400 })).started, false, 'no automatic run on the next day of leave');
+  assert.equal(briefing.writeNow({ jobs, t: tuesday + 86400 }).trigger, 'manual');
   jobs.finish(jobs.last().id, { themes: [] });
-  await briefing.tick({ jobs, t: monday + 86400 + 60 });
-  assert.equal(briefing.get('2026-12-29').status, 'done');
+  await briefing.tick({ jobs, t: tuesday + 86400 + 60 });
+  assert.equal(briefing.get('2026-12-30').status, 'done');
 });
 
 test('failures: three tries, then visible on Today; "Write it again" recovers', async () => {

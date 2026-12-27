@@ -381,22 +381,68 @@ test('a quiet morning sends nothing unless something is broken; weekends are Per
   assert.doesNotMatch(sent[0].text, /Work Today|Needs you|Send a task reminder/);
 });
 
-test('the morning email schedules and sends nothing on a public holiday or annual leave', async () => {
-  const christmas = '2026-12-25', leave = '2026-12-28', back = '2026-12-29';
+test('the morning email includes Personal actions on public holidays and pauses both spaces during annual leave', async () => {
+  const christmas = '2026-12-25', stephensDay = '2026-12-26', observed = '2026-12-28';
+  const leave = '2026-12-29', back = '2026-12-30';
   const jobs = fakeJobs();
   const { sent, mail } = fakeMailer();
   seedActivity('personal', at(christmas, 7, 30));
+  seedActivity('work', at(christmas, 7, 30));
   db.crm().prepare(`INSERT INTO calendar_events (id, calendar_id, space, title, start_at, end_at, all_day)
     VALUES ('leave', 'primary', 'personal', 'Annual leave', ?, ?, 1)`).run(at(leave, 0), at(back, 0));
 
-  for (const date of [christmas, leave]) {
-    assert.deepEqual((await narrative.tick({ jobs, t: at(date, 6, 46), mail })).started, []);
-    assert.equal((await narrative.tick({ jobs, t: at(date, 9, 45), mail })).sent, null);
-    assert.equal(narrative.get('personal', date), null);
+  for (const date of [christmas, stephensDay, observed]) {
+    assert.deepEqual((await narrative.tick({ jobs, t: at(date, 6, 46), mail })).started, ['personal']);
+    const job = jobs.last(), payload = JSON.parse(job.payload.userPrompt);
+    assert.equal(payload.updates_only, undefined, date);
+    assert.equal(payload.open_tasks[0].key, 'T1', date);
+    jobs.complete(job.id, personalPart());
+    const { sent: result } = await narrative.tick({ jobs, t: at(date, 7, 30), mail });
+    assert.deepEqual(result.parts, ['personal']);
+    assert.match(sent.at(-1).text, /Needs you\n- Confirm viewing directions/);
+    assert.doesNotMatch(sent.at(-1).text, /Work Today|Your turn this week|Aptvision/);
+    assert.equal(narrative.get('work', date), null);
   }
-  assert.equal(sent.length, 0);
-  assert.equal(jobs.list.length, 0);
+
+  assert.deepEqual((await narrative.tick({ jobs, t: at(leave, 6, 46), mail })).started, []);
+  assert.equal((await narrative.tick({ jobs, t: at(leave, 9, 45), mail })).sent, null);
+  assert.equal(narrative.get('personal', leave), null);
+  assert.equal(narrative.get('work', leave), null);
+  assert.equal(sent.length, 3);
+  assert.equal(jobs.list.length, 3);
   assert.deepEqual((await narrative.tick({ jobs, t: at(back, 6, 46), mail })).started, ['personal']);
+  jobs.complete(jobs.last().id, personalPart());
+  assert.deepEqual((await narrative.tick({ jobs, t: at(back, 7, 16), mail })).started, ['work']);
+});
+
+test('a same-day Work closure frees the Personal draft and preserves manual previews', async () => {
+  const jobs = fakeJobs();
+  const { sent, mail } = fakeMailer();
+  seedActivity('personal', at(THU, 7, 30));
+  seedActivity('work', at(THU, 7, 30));
+  const close = db.crm().prepare(`INSERT INTO calendar_events (id, calendar_id, space, title, start_at, end_at, all_day)
+    VALUES (?, 'primary', 'work', 'Office closed', ?, ?, 1)`);
+
+  for (const [day, trigger] of [[THU, 'auto'], [FRI, 'manual']]) {
+    const work = narrative.start('work', { jobs, t: at(day, 6, 40), trigger });
+    close.run(day, at(day, 0), at(planner.addDays(day, 1), 0));
+    const { started } = await narrative.tick({ jobs, t: at(day, 6, 46), mail });
+    assert.deepEqual(started, ['personal']);
+    const state = narrative.get('work', day);
+    if (trigger === 'auto') {
+      assert.equal(state.error, 'Day off');
+      assert.ok(!narrative.health('work', at(day, 8)).some(h => /couldn't be written/.test(h.text)));
+    } else {
+      assert.equal(state.status, 'writing');
+      jobs.complete(work.job_id, workPart());
+    }
+    jobs.complete(narrative.get('personal', day).job_id, personalPart());
+    await narrative.tick({ jobs, t: at(day, 7, 30), mail });
+    assert.doesNotMatch(sent.at(-1).text, /Work Today|Your turn this week|Aptvision/);
+  }
+  assert.equal(sent.length, 2);
+  assert.equal(narrative.get('work', FRI).status, 'done');
+  assert.equal(narrative.get('work', FRI).sent_at, null);
 });
 
 test('a weekend news recap leaves Friday evidence eligible for Monday actions without retelling it', () => {
@@ -419,6 +465,25 @@ test('a weekend news recap leaves Friday evidence eligible for Monday actions wi
   d.prepare(`INSERT INTO digest_drafts (id, space, day, kind, trigger, status, created_at, finished_at, error)
     VALUES ('reviewed', 'personal', ?, 'daily', 'auto', 'failed', ?, ?, ?)`).run(MON, at(MON, 7), at(MON, 7, 30), narrative.QUIET);
   assert.equal(narrative.packet('personal', at('2026-11-24', 7, 30)).quiet, true, 'evidence already reviewed quietly is not checked again');
+});
+
+test('a Saturday public holiday advances the Personal action review across a Sunday news recap', () => {
+  const d = db.crm();
+  const christmas = '2026-12-25', holiday = '2026-12-26', sunday = '2026-12-27', monday = '2026-12-28';
+  seedActivity('personal', at(christmas, 18));
+  d.prepare('DELETE FROM tasks').run();
+  const draft = d.prepare(`INSERT INTO digest_drafts (id, space, day, kind, trigger, status, created_at, sent_at)
+    VALUES (?, 'personal', ?, 'daily', 'auto', 'done', ?, ?)`);
+  draft.run('holiday', holiday, at(holiday, 7), at(holiday, 7, 30));
+  draft.run('weekend', sunday, at(sunday, 7), at(sunday, 7, 30));
+
+  const mondayAt = at(monday, 7, 30);
+  assert.equal(narrative.packet('personal', mondayAt).quiet, true, 'evidence already reviewed on the holiday is not reviewed again');
+  d.prepare("UPDATE atoms SET created_at = ? WHERE space = 'personal'").run(at(holiday, 12));
+  const pending = narrative.packet('personal', mondayAt);
+  assert.equal(pending.quiet, false);
+  assert.equal(pending.payload.only_if_action_needed, true);
+  assert.equal(pending.payload.recent_facts[0].review_for_actions, true);
 });
 
 test('prepare today for Monday when Friday is full, without exposing the other diary or inventing a deadline', () => {
