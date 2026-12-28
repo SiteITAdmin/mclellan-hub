@@ -109,6 +109,55 @@ test('a full run through fake CLIs returns modelId and usage, including after a 
   assert.deepEqual([b.runner, b.modelId, b.usage.inputTokens, b.fallbackFrom], ['codex', 'gpt-5.6-luna', 15808, 'claude/sonnet']);
 });
 
+test('Codex reports JSONL model refusal even with stderr warnings and cools down only that model', async t => {
+  agent.resetHealth();
+  t.after(() => agent.resetHealth());
+  const unsupported = "The 'gpt-6.2-sol' model is not supported when using Codex with a ChatGPT account.";
+  const failureEvents = [
+    { type: 'error', message: 'request failed' },
+    { type: 'turn.failed', error: { message: unsupported } },
+  ].map(event => JSON.stringify(event)).join('\n');
+  const executable = path.join(tmp, 'codex-model-refusal');
+  fs.writeFileSync(executable, `#!/bin/bash
+cat >/dev/null
+case "$*" in
+  *'--model gpt-6.2-sol '*)
+    echo 'Warning: use --effort instead' >&2
+    cat <<'EOF'
+${failureEvents}
+EOF
+    exit 1
+    ;;
+esac
+cat <<'EOF'
+${codexJsonl}
+EOF
+`, { mode: 0o755 });
+  process.env.CODEX_CLI_PATH = executable;
+
+  const failures = [];
+  const options = {
+    feature: 'crm_atomise', systemPrompt: 's', userPrompt: 'u', timeoutMs: 10000,
+    config: {
+      ...resolveFeatureRunner('crm_atomise'),
+      lanes: [{ runner: 'codex', model: 'gpt-6.2-sol' }, { runner: 'codex', model: 'gpt-6-luna' }],
+    },
+    beforeFallback: failure => { failures.push(failure); return false; },
+  };
+  const result = await agent.runSubscriptionText(options);
+  assert.deepEqual(failures, [{ runner: 'codex', model: 'gpt-6.2-sol', kind: 'unsupported', reason: 'ChatGPT model unsupported on this machine' }]);
+  assert.equal(result.model, 'gpt-6-luna');
+  assert.ok(result.fallbackError.includes(unsupported));
+  assert.doesNotMatch(result.fallbackError, /use --effort/);
+  assert.equal(agent.availableRunners().codex, true);
+  assert.ok(agent.runnerHealth().models['codex/gpt-6.2-sol'] > Date.now() / 1000);
+  assert.equal(agent.runnerHealth().models['codex/gpt-6-luna'], undefined);
+
+  const repeated = await agent.runSubscriptionText(options);
+  assert.equal(repeated.model, 'gpt-6-luna');
+  assert.match(repeated.fallbackError, /not retried on this machine until/);
+});
+
 test('each queued job records what started it', async () => {
   const originOf = id => JSON.parse(db.hub().prepare('SELECT payload FROM subscription_agent_jobs WHERE id = ?').get(id).payload).origin;
   const clicked = origin.run({ trigger: 'click', where: 'POST /crm/task/1/again' },

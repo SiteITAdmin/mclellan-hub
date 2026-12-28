@@ -54,8 +54,8 @@ router.post('/api/subscription-agent/worker/release', requireWorkerAuth, workerL
     const result = jobs.release({
       jobId: req.body?.job_id,
       claimToken: req.body?.claim_token,
-      workerId: req.body?.worker_id || 'mac',
       runner: req.body?.runner,
+      model: req.body?.model,
       reason: req.body?.reason,
     });
     if (!result.ok) return res.status(result.status || 400).json(result);

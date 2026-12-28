@@ -62,9 +62,9 @@ async function processJob(job) {
   const p = job.payload || {};
   // Self-repair: when this machine's copy of the main model cannot run (expired
   // sign-in, usage limit), offer the job to another worker before using a stand-in.
-  const beforeFallback = async ({ runner, reason }) => {
+  const beforeFallback = async ({ runner, model, reason }) => {
     try {
-      const r = await api('/api/subscription-agent/worker/release', { job_id: job.id, claim_token: job.claim_token, worker_id: WORKER_ID, runner, reason });
+      const r = await api('/api/subscription-agent/worker/release', { job_id: job.id, claim_token: job.claim_token, runner, model, reason });
       return r.released ? (r.to || true) : false;
     } catch (err) {
       console.warn(`[subscription-agent-worker] hand-off of ${job.id} failed: ${err.message}`);
