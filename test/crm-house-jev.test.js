@@ -14,7 +14,7 @@ process.env.HUB_DISABLE_JOBS = '1';
 const house = require('../lib/crm/house');
 const listing = require('../lib/crm/house/listing');
 const tracker = require('../lib/crm/house/tracker');
-const { openClient } = require('../lib/crm/house/jev/client');
+const { openClient } = require('../lib/crm/jev/client');
 const { screen } = require('../lib/crm/house/jev');
 const url = 'https://www.daft.ie/for-sale/test/1234567';
 const image = i => ({ url: 'https://media.daft.ie/' + i + '.jpg' });

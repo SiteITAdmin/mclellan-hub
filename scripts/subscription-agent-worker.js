@@ -220,9 +220,11 @@ async function processJob(job) {
   console.log(`[subscription-agent-worker] completed ${job.feature} ${job.id} (${local.runner}/${local.model}/${local.effort})`);
 }
 
+let nextQuality = 0;
 async function tick() {
   const claimed = await api('/api/subscription-agent/worker/claim', {
     worker_id: WORKER_ID,
+    quality: WORKER_ID === 'dev-server-fast' && Date.now() >= nextQuality,
     limit: 1,
     ...(MAX_PRIORITY ? { max_priority: MAX_PRIORITY } : {}),
     ...(MIN_PRIORITY ? { min_priority: MIN_PRIORITY } : {}),
@@ -232,7 +234,17 @@ async function tick() {
     capabilities: ['daft', 'eircode', 'daft_archive'],
   });
   const jobs = claimed.jobs || [];
-  if (!jobs.length) return false;
+  if (claimed.quality) {
+    const { id, lease, type, state } = claimed.quality;
+    const result = await require('../lib/crm/jev/run').run({ type, state });
+    const ack = await api('/api/subscription-agent/worker/quality', { id, lease, result });
+    if (!ack.ok) console.warn('[subscription-agent-worker] expired Jev check');
+    return true;
+  }
+  if (!jobs.length) {
+    if (Date.now() >= nextQuality) nextQuality = Date.now() + 30000;
+    return false;
+  }
   for (const job of jobs) {
     try {
       await processJob(job);

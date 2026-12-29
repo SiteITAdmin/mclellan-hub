@@ -106,27 +106,39 @@ The design ideas from Version Old that still stand (details in `docs/VERSION-OLD
 - **Nothing scheduled without a notion of stale.** A job that falls behind must
   skip or retire old work, not catch up on weeks of it.
 
-### Daft gallery screening (29 December 2026)
+### TypeSafe Jev 1.16 screening & quality checks (29 December 2026)
 
-Douglas approved TypeSafe Jev 1.16 for screening public Daft gallery images only.
-The existing home worker calls `lib/crm/house/jev` during full Daft inspections.
-It sends prepared images with Daft attribution, advertiser, property type, BER
-and advertised baths. Personal uploads, keyword checks and daily HTTP checks
-never call Jev. A changed gallery schedules another full inspection. The subscription
-reader reviews up to 12 selected photos and the advert, with attachment numbers
-mapped back to gallery positions. Jev scores are leads only. A user's
-`house_properties.confirmed_baths` takes precedence in the list and filters.
-The advert and the photo observations stay independent.
+Douglas approved TypeSafe Jev 1.16 for:
+1. Screening public Daft gallery images via `lib/crm/house/jev` during full Daft
+   inspections (with Daft attribution, advertiser, property type, BER and
+   advertised baths; personal uploads, keyword checks and daily HTTP checks never
+   call Jev). A changed gallery schedules another full inspection. The
+   subscription reader reviews up to 12 selected photos and the advert, with
+   attachment numbers mapped back to gallery positions. Jev scores are leads
+   only. A user's `house_properties.confirmed_baths` takes precedence in the list
+   and filters. The advert and the photo observations stay independent.
+2. Continuous quality checks and inbound email screening via `lib/crm/jev/`
+   (`quality.js`, `email.js`, `property.js`, `questions.js`, `reviewer.js`,
+   `run.js`). The home worker checks new Work and Personal citations, public Work
+   briefing quotes, and new inbound emails (stripped of quoted history and common
+   identifiers; historical imports, held mail, uploads and attachments excluded).
+   Existing Daft gallery results are compared locally without sending property
+   records back to TypeSafe. Findings are advisory only and never mutate facts,
+   tasks or sources. Results and review decisions live in `jev_checks` and appear
+   at `/crm/:space/quality` (pauseable per space). When the queue is quiet,
+   `runAtomiseTick` queues a second-opinion `jev_review` job routed through
+   `lib/model-routes.js` (`Quality checks` on `/models`).
 
-The key lives only on the home worker at `~/.config/mclellan-hub/house/typesafe.key`
-(mode 0600). Its private `~/.local/state/mclellan-hub/house/jev.db` stores typed
-answers for 180 days since last use, keyed by model, questions, source fields and
-image bytes. The budget counter persists across cache expiry and restarts. It stops
-at 100 million reserved or consumed input tokens (about $4.20 at the December
-standard rate). Preserve this database across upgrades. Missing credentials,
-incomplete coverage or exhausted funds appear on the property. The subscription
-review can still use the available images. Restart the dev-server fast worker
-when idle after updating the worker code.
+The shared client `lib/crm/jev/client.js` keeps its key only on the home worker
+at `~/.config/mclellan-hub/house/typesafe.key` (mode 0600). Its private
+`~/.local/state/mclellan-hub/house/jev.db` stores typed answers for 180 days
+since last use, keyed by model, questions, source fields and image bytes (text
+checks do not persist source text). The shared budget counter persists across
+cache expiry and restarts, stopping at 100 million reserved or consumed input
+tokens (about $4.20 at the December standard rate). Preserve this database across
+upgrades. Missing credentials, incomplete coverage or exhausted funds appear on
+the property or quality page; the usual readers continue. Restart the dev-server
+fast worker when idle after updating the worker code.
 
 ## Model plane
 

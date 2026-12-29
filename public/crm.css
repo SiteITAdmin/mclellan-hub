@@ -1674,3 +1674,10 @@ body.crm-app .chip-item {
 .turn-caused { margin: 10px 2px 0; }
 .turn-settings { padding: 18px; margin-top: 10px; }
 .turn-settings label { display: inline-flex; gap: 8px; align-items: center; }
+
+.quality-card { overflow-wrap: anywhere; }
+.quality-card h2, .quality-details { margin-top: 14px; }
+.quality-card blockquote { margin: 12px 0; padding: 6px 16px; border-left: 3px solid var(--control); color: var(--muted); }
+.quality-card .form-row:not(:first-child) { margin-top: 14px; }
+.quality-card summary, .quality-details summary { font-size: 14px; cursor: pointer; color: var(--muted); }
+.quality-page > .first { margin-top: 18px; }

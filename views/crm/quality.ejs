@@ -1,0 +1,84 @@
+<%- include('_top') %>
+<div class="quality-page">
+<%
+const basePath = '/crm/'+space+'/quality';
+const sets = {
+  review: ['To review', data.review],
+  emails: ['Email', data.rows.filter(r=>r.type==='triage')],
+  waiting: ['Waiting', data.rows.filter(r=>!r.result && !r.local)],
+  reviewed: ['Reviewed', data.rows.filter(r=>r.rec?.decision)],
+  all: ['All', data.rows],
+};
+const list = sets[tab][1].sort((a,b)=>b.at-a.at);
+const pages = Math.max(1,Math.ceil(list.length/25)), current = Math.min(pageNumber,pages);
+const compared = sets.emails[1].filter(r=>r.result && r.status==='done');
+const possibleMisses = compared.filter(r=>r.reason).length;
+const readerOnly = compared.filter(r=>r.mine && r.result.request < .7).length;
+%>
+<div class="title-row">
+  <div><h1>Quality checks</h1>
+    <p class="subline">Last seven days · <%= data.done-data.emails %> citations checked · <%= data.emails %> incoming emails screened</p>
+  </div>
+  <form method="post" action="<%= basePath %>"><input type="hidden" name="tab" value="<%= tab %>"><button class="btn small" name="action" value="<%= data.start ? 'pause' : 'start' %>"><%= data.start ? 'Pause private checks' : 'Start private checks' %></button></form>
+</div>
+<% if (data.offline || data.error) { %>
+  <div class="flash bad" role="status"><%= data.error || 'Waiting for the home worker.' %> <%= data.seen ? 'Last check-in '+fmt(data.seen)+'.' : '' %> The usual reader continues.</div>
+<% } %>
+<section class="panel first">
+  <nav class="form-row" aria-label="Quality filters">
+  <% for (const [key,[name,rows]] of Object.entries(sets)) { %>
+    <a class="btn small <%= key===tab ? 'primary' : '' %>" href="<%= basePath %>?tab=<%= key %>" <%- key===tab ? 'aria-current="page"' : '' %>><%= name %> · <%= rows.length %></a>
+  <% } %>
+  </nav>
+  <% if (tab==='emails') { %>
+  <p>Both readers finished <%= compared.length %>. Jev flagged <%= possibleMisses %> possible omissions. The Hub recorded an action for you on <%= readerOnly %> emails where Jev gave a low request score.</p>
+  <% } %>
+  <details class="quality-details"><summary><%= data.start ? 'Checking new records since '+fmt(data.start) : 'Private checks paused' %> · How it works</summary>
+    <p>Jev checks short excerpts against the claims they support and screens up to 3,000 characters of new inbound email. The Hub still reads each eligible source. Scores are estimates. A second reader looks at flagged text when the queue is quiet.</p>
+    <p>Review decisions record your feedback only. Open the source to investigate. Pausing hides private checks. Restarting covers new records from that point.</p>
+    <p><%= space==='personal' ? 'Property comparisons use existing Daft gallery results across all saved properties. They need a visual check.' : 'Work briefing summaries are compared with the cited public quotes.' %></p>
+  </details>
+</section>
+<% if (!list.length) { %>
+  <div class="panel first empty"><%= tab==='review' ? 'No open concerns. New disagreements will appear here.' : 'No checks in this view yet.' %></div>
+<% } %>
+<% for (const r of list.slice((current-1)*25,current*25)) {
+  const email = r.type==='triage', claim = r.state.claim, ev = r.state.evidence;
+  const label = r.rec?.decision ? (r.rec.decision==='confirmed' ? 'Issue confirmed' : 'Dismissed') :
+    r.reason || r.rec?.error || (email ? (r.result ? (r.status==='done' ? 'Compared' : 'Awaiting Hub reader') : 'Waiting') :
+      r.result ? (r.result.support.value==='uncertain' ? 'Uncertain' : 'Supported by citation') : 'Waiting');
+%>
+<article class="panel first quality-card">
+  <div class="form-row"><span class="chip"><%= r.kind %></span><strong><%= label %></strong><span class="when"><%= fmt(r.at) %></span></div>
+  <h2><a href="<%= r.link %>"><%= r.title || 'Open source' %></a></h2>
+  <% if (email) { %>
+    <p><%= r.signals?.join(' · ') || (r.result ? 'No strong signals' : 'Assessment pending') %></p>
+    <details><summary>Excerpt sent to Jev<%= r.clipped ? ' · shortened' : '' %></summary><p class="source-text"><%= r.state.message %></p></details>
+  <% } else { %>
+    <p><%= claim.statement || claim.action %> <%= claim.due ? 'Due '+claim.due : '' %></p>
+    <% if (claim.responsibility) { %><p><%= ({mine:'You owe',owed_to_me:'Owed to you by',other:'Other party'})[claim.responsibility] %> <%= claim.other_party %> · <%= claim.action %></p><% } %>
+    <blockquote><%= ev.quote || 'No citation recorded' %></blockquote>
+    <% if (r.target) { %><a href="<%= r.target %>">Open task</a><% } %>
+  <% } %>
+  <% if (r.opinion) { %><p><strong>Second opinion · <%= r.opinion.verdict %></strong> <%= r.opinion.explanation %></p>
+  <% } else if (r.reason && r.result && !r.rec?.decision) { %><p class="subline">Awaiting a second opinion</p><% } %>
+  <form method="post" action="<%= basePath %>" class="form-row">
+    <input type="hidden" name="id" value="<%= r.id %>">
+    <input type="hidden" name="tab" value="<%= tab %>">
+    <% if (r.rec?.decision) { %><button class="btn small" name="action" value="undo">Reopen</button>
+    <% } else if (r.rec?.error) { %><button class="btn small" name="action" value="retry">Retry</button>
+    <% } else if (r.reason && (r.result || r.local)) { %>
+      <button class="btn small" name="action" value="confirmed">Confirm issue</button>
+      <button class="btn small" name="action" value="dismissed">Dismiss</button>
+      <% if (r.opinion?.verdict==='failed') { %><button class="btn small" name="action" value="second">Retry second opinion</button><% } %>
+    <% } %>
+  </form>
+</article>
+<% } %>
+<% if (pages>1) { %><nav class="form-row first" aria-label="Pages">
+  <% if (current>1) { %><a class="btn" href="?tab=<%= tab %>&amp;p=<%= current-1 %>">Previous</a><% } %>
+  <span><%= current %> of <%= pages %></span>
+  <% if (current<pages) { %><a class="btn" href="?tab=<%= tab %>&amp;p=<%= current+1 %>">Next</a><% } %>
+</nav><% } %>
+</div>
+<%- include('_bottom') %>

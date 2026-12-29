@@ -21,7 +21,7 @@ function requireWorkerAuth(req, res, next) {
 
 router.post('/api/subscription-agent/worker/claim', requireWorkerAuth, workerLimiter, (req, res) => {
   try {
-    res.json(jobs.claim({
+    const result = jobs.claim({
       workerId: req.body?.worker_id || 'mac',
       limit: req.body?.limit || 1,
       maxPriority: req.body?.max_priority ?? null,
@@ -31,7 +31,18 @@ router.post('/api/subscription-agent/worker/claim', requireWorkerAuth, workerLim
       onlyWhenPrimarySilentSec: req.body?.only_when_primary_silent_sec ?? null,
       primaryPrefix: req.body?.primary_prefix || 'mac:',
       health: req.body?.health && typeof req.body.health === 'object' ? req.body.health : null,
-    }));
+    });
+    if (req.body?.quality === true && req.body.worker_id === 'dev-server-fast' && !result.jobs.length) {
+      result.quality = require('../lib/crm/jev/quality').claim();
+    }
+    res.json(result);
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+router.post('/api/subscription-agent/worker/quality', requireWorkerAuth, workerLimiter, (req, res) => {
+  try {
+    const ok = require('../lib/crm/jev/quality').complete(req.body);
+    res.json({ ok });
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
 

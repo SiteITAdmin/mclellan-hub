@@ -42,7 +42,7 @@ function spaceParam(req, res, next) {
   next();
 }
 
-const SWITCHABLE_SUBPATHS = new Set(['', '/calendar', '/tasks', '/tasks/review', '/tasks/new', '/meetings', '/people', '/projects', '/organisations', '/reports', '/captured', '/search', '/note', '/promises', '/facts']);
+const SWITCHABLE_SUBPATHS = new Set(['', '/calendar', '/tasks', '/tasks/review', '/tasks/new', '/meetings', '/people', '/projects', '/organisations', '/reports', '/captured', '/quality', '/search', '/note', '/promises', '/facts']);
 function switchHref(req, targetSpace) {
   const fullPath = `${req.baseUrl || ''}${req.path || ''}`;
   const m = /^\/crm\/(work|personal)(\/.*)?$/.exec(fullPath);
@@ -535,6 +535,27 @@ router.post('/crm/:space/organisations/:id/:action', spaceParam, requireSameOrig
   } catch (err) { flash(req, err.message, 'bad'); }
   const orgBase = `/crm/${space}/organisations/${id}`;
   res.redirect(safeRedirect(req.body.back, orgBase, orgBase));
+});
+
+router.get('/crm/:space/quality', spaceParam, (req, res) => {
+  const data = require('../lib/crm/jev/quality').report(req.params.space);
+  const tab = ['emails','all','reviewed','waiting'].includes(req.query.tab) ? req.query.tab : 'review';
+  const pageNumber = Math.max(1, parseInt(req.query.p,10) || 1);
+  res.render('crm/quality', { page:'quality', title:'Quality checks', data, tab, pageNumber });
+});
+
+router.post('/crm/:space/quality', spaceParam, requireSameOrigin, writeLimiter, (req, res) => {
+  const quality = require('../lib/crm/jev/quality');
+  const { space } = req.params;
+  const { action,id } = req.body;
+  const tab = ['emails','all','reviewed','waiting'].includes(req.body?.tab) ? req.body.tab : '';
+  if (['pause','start'].includes(action)) {
+    quality.enable(space,action === 'start');
+    flash(req, action === 'start' ? 'Checking new records from now on.' : 'Private checks paused in this space.');
+  } else if (typeof id !== 'string' || !quality.decide(space,id,action)) {
+    flash(req,'That check has changed. Please refresh.','bad');
+  } else flash(req,'Review updated. Source records are unchanged.');
+  res.redirect('/crm/' + space + '/quality' + (tab ? '?tab=' + tab : ''));
 });
 
 router.get('/crm/:space/captured', spaceParam, (req, res) => {
