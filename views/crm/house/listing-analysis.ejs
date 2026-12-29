@@ -139,7 +139,7 @@
         </ul>
       <% } %>
       <% if (pr.gallery) { const g = pr.gallery; %>
-        <p class="house-meta">Jev screened <%= g.scanned %> of <%= g.total %> gallery images · <%= a.photo_model %> reviewed <%= g.selected.length %> photos.</p>
+        <p class="house-meta"><%= g.archived ? 'Saved listing · ' : '' %>Jev screened <%= g.scanned %> of <%= g.total %> gallery images · <%= a.photo_model %> reviewed <%= g.selected.length %> photos.</p>
         <% if (g.warning) { %><p role="status" class="house-valuation-error"><%= g.warning %>. The review used the available photos.</p><% } %>
         <details class="house-aging">
           <summary>Photo selection and checks</summary>

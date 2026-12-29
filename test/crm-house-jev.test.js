@@ -163,3 +163,40 @@ test('no Jev key still selects reviewable photos and reports unavailable coverag
   assert.equal(out.documents.length, 12);
   assert.ok(out.receipt.selected.includes(30));
 });
+
+test('archived Daft gallery updates only the photo evidence and leaves the sold watch intact', async () => {
+  const prop = house.saveProperty({ title: 'Archived home', url: 'https://www.daft.ie/for-sale/test/7654321', asking_price: 400000 });
+  const ld = { url: prop.url, images: images.slice(0, 24), description: 'Original listing', ber: 'B3', baths: 1 };
+  const db = require('../lib/crm/db').crm();
+  listing.saveListingData(db, prop.id, prop.url, ld, [], {}, 101);
+  let payload;
+  const jobs = { enqueue: job => { payload = job.payload; return { jobId: 'old-listing' }; } };
+  const options = { archivedImages: images, jobs, useWorker: true };
+  await assert.rejects(listing.inspect(prop, options), /matching removed/);
+  tracker.recordExternalRemoval(prop.id, { t: 102 });
+  const before = tracker.getForProperty(prop.id);
+  await assert.rejects(listing.inspect(prop, { ...options, archivedImages: [{ url: 'https://example.net/image.jpg' }] }), /public photo links/);
+  await listing.inspect(prop, options);
+  assert.equal(payload.requiresWorkerCapability, 'daft_archive');
+  const result = await listing.runDaftInspectTask(payload, {
+    checkListingStatus: () => assert.fail('must not fetch a removed listing'),
+    screenGallery: async saved => {
+      assert.equal(saved.images.length, 30);
+      assert.equal(saved.description, ld.description);
+      return { documents: [{}], receipt: { selected: [29], total: 30, scanned: 30 } };
+    },
+    runModel: async () => ({ text: JSON.stringify({ heating_evidence: [{ photo: 1, observation: 'Radiator' }] }) }),
+  });
+  jobs.getJob = () => ({ status: 'completed', result: { output: JSON.stringify(result.output) } });
+  const saved = listing.collect(prop.id, { jobs });
+  assert.equal(saved.photo_status, 'done');
+  assert.equal(saved.photo_result.gallery.archived, true);
+  assert.equal(saved.photo_result.heating_evidence[0].photo, 29);
+  assert.equal(saved.images.length, 30);
+  assert.equal(saved.fetched_at, 101);
+  const after = tracker.getForProperty(prop.id);
+  assert.equal(after.listing_state, 'removed');
+  for (const key of ['removed_at', 'sold_next_check_at', 'sold_status', 'last_checked_at', 'last_snapshot_json', 'changes']) {
+    assert.deepEqual(after[key], before[key]);
+  }
+});

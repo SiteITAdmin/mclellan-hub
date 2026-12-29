@@ -229,7 +229,7 @@ async function tick() {
     ...(FAILOVER_AFTER_SEC ? { only_when_primary_silent_sec: FAILOVER_AFTER_SEC, primary_prefix: PRIMARY_PREFIX } : {}),
     available: availableRunners(),
     health: runnerHealth(),
-    capabilities: ['daft', 'eircode'],
+    capabilities: ['daft', 'eircode', 'daft_archive'],
   });
   const jobs = claimed.jobs || [];
   if (!jobs.length) return false;
