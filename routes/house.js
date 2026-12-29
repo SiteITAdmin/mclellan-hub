@@ -58,6 +58,10 @@ const propertyPhotoUrl = p => p?.has_photo
 const entryUrl = id => `${BASE}/entry/${encodeURIComponent(id)}`;
 
 function actualBathrooms(p, analysis = null) {
+  if (Number.isInteger(p?.confirmed_baths)) {
+    const count = p.confirmed_baths;
+    return { value: `${count} full bath${count === 1 ? '' : 's'}`, sub: 'Confirmed by you', tone: count >= 2 ? 'good' : 'neutral' };
+  }
   const pr = analysis?.photo_result || null;
   const full = pr?.full_bathrooms_visible ?? p?.full_bathrooms_visible ?? null;
   const wc = pr?.wc_only_visible ?? p?.wc_only_visible ?? null;
@@ -217,7 +221,8 @@ function model(screen, filter = {}) {
     if (!p.commute && (p.address || p.title)) missingCommuteCount += 1;
     if (p.broadband?.status !== 'ok' && (p.eircode || p.address || p.title)) missingBroadbandCount += 1;
     if (!matchesBase(p)) continue;
-    const okBaths = minBaths == null || (p.baths != null && p.baths >= minBaths);
+    const baths = p.confirmed_baths ?? p.baths;
+    const okBaths = minBaths == null || (baths != null && baths >= minBaths);
     const amEst = p.commute?.am_max ?? p.commute?.am_min;
     const okCommute = maxCommute == null || (amEst != null && amEst <= maxCommute);
     const bb = p.broadband?.status === 'ok' ? p.broadband : null;
@@ -227,7 +232,7 @@ function model(screen, filter = {}) {
     ));
     if (okBaths && okCommute && okBroadband) visibleProperties.push(p);
     else {
-      if (minBaths != null && p.baths == null && okCommute && okBroadband) hiddenNoBaths += 1;
+      if (minBaths != null && baths == null && okCommute && okBroadband) hiddenNoBaths += 1;
       if (maxCommute != null && amEst == null && okBaths && okBroadband) hiddenNoCommute += 1;
       if (minBroadband && !bb && okBaths && okCommute) hiddenNoBroadband += 1;
     }

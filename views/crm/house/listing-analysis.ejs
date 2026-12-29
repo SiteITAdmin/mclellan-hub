@@ -22,7 +22,7 @@
   <header class="house-section-head">
     <div>
       <h2 id="house-listing-heading">Daft listing keywords &amp; photo check</h2>
-      <p class="house-meta">Automatically reads the Daft.ie listing and up to 12 of its photos — flags price-moving keywords (Vacant Home Grant, refurbishment, AMV, management fees, BER), checks for gas boilers / plumbed wet radiators, spots heating oil tanks in gardens/exteriors even when not mentioned in the advert, and verifies whether “2 bathrooms” means two real bath/shower rooms rather than a bathroom + toilet-only WC.</p>
+      <p class="house-meta">Jev screens the Daft gallery for heating, bathrooms and visible condition. The Hub reviews up to 12 selected photos alongside the advert. Personal uploads skip Jev.</p>
     </div>
     <% if (hasDaftListing) { %>
       <div class="house-actions">
@@ -45,7 +45,7 @@
     <noscript><meta http-equiv="refresh" content="6"></noscript>
     <div class="house-gap-box" role="status">
       <span class="house-context">Fetching Daft listing &amp; inspecting photos</span>
-      <p>Your home worker is fetching the Daft.ie listing, extracting keywords, and inspecting up to 12 listing photos for boilers, plumbed radiators, garden oil tanks, real bathrooms vs WC-only cloakrooms, and visible condition. This section updates automatically.</p>
+      <p>Your home worker is checking the listing. Results appear here automatically.</p>
     </div>
   <% } %>
 
@@ -87,7 +87,11 @@
         <h3>Photo inspection</h3>
         <div class="house-actions">
           <span class="house-status" data-status="<%= vInfo.tone === 'good' ? 'approved' : vInfo.tone === 'warn' ? 'declined' : 'pending' %>"><%= vInfo.text %> (<%= pr.heating_confidence %>)</span>
+          <% if (p.confirmed_baths != null) { %>
+            <span class="house-status" data-status="approved"><%= p.confirmed_baths %> bath or shower rooms · confirmed by you</span>
+          <% } else { %>
           <span class="house-status" data-status="<%= bInfo.tone === 'good' ? 'approved' : bInfo.tone === 'warn' ? 'declined' : 'pending' %>"><%= bInfo.text %> (<%= pr.bathroom_confidence %>)</span>
+          <% } %>
         </div>
       </header>
 
@@ -109,6 +113,9 @@
 
         <div>
           <h4>Bathrooms (bath/shower vs WC)</h4>
+          <% if (p.confirmed_baths != null) { %>
+            <p><strong>You confirmed <%= p.confirmed_baths %> bath or shower rooms.</strong> The photo evidence below is separate.</p>
+          <% } %>
           <% if (pr.full_bathrooms_visible != null || pr.wc_only_visible != null) { %>
             <p class="house-meta">Seen in photos: <strong><%= pr.full_bathrooms_visible ?? '?' %></strong> full bathroom/shower room<%= pr.full_bathrooms_visible === 1 ? '' : 's' %> · <strong><%= pr.wc_only_visible ?? '?' %></strong> WC/cloakroom only</p>
           <% } %>
@@ -131,7 +138,25 @@
           <% for (const n of pr.notes) { %><li><%= n %></li><% } %>
         </ul>
       <% } %>
-      <% if (a.photo_model) { %><p class="house-meta">Checked by <%= a.photo_model %> · <%= a.images?.length ? `${Math.min(12, a.images.length)} of ${a.images.length} Daft listing photos inspected` : 'Uploaded photos inspected' %>.</p><% } %>
+      <% if (pr.gallery) { const g = pr.gallery; %>
+        <p class="house-meta">Jev screened <%= g.scanned %> of <%= g.total %> gallery images · <%= a.photo_model %> reviewed <%= g.selected.length %> photos.</p>
+        <% if (g.warning) { %><p role="status" class="house-valuation-error"><%= g.warning %>. The review used the available photos.</p><% } %>
+        <details class="house-aging">
+          <summary>Photo selection and checks</summary>
+          <p>Reviewed gallery photos <%= g.selected.join(', ') %>.</p>
+          <% if (g.excluded.length) { %><p>Likely plans or graphics excluded from photo review · <%= g.excluded.join(', ') %></p><% } %>
+          <% if (g.pairs.length) { %>
+            <ul class="house-evidence-list">
+              <% for (const pair of g.pairs) { %>
+                <li>Photos <%= pair.photos.join(' and ') %> · <%= pair.value === 'unclear' || pair.confidence < 0.6 ? 'Room match uncertain' : pair.value === 'same' ? 'Likely the same washroom' : 'Likely different washrooms' %></li>
+              <% } %>
+            </ul>
+          <% } %>
+          <p class="house-meta"><%= g.model || 'Jev' %> · <%= g.calls %> requests · <%= g.cached %> cached checks · <%= g.tokens.toLocaleString('en-IE') %> input tokens</p>
+        </details>
+      <% } else if (a.photo_model) { %>
+        <p class="house-meta">Checked by <%= a.photo_model %> · <%= pr.uploaded || !a.images?.length ? 'Uploaded photos inspected' : 'Sampled Daft listing photos' %>.</p>
+      <% } %>
     </div>
   <% } else if (a?.photo_status === 'failed' || a?.photo_status === 'no_photos') { %>
     <p class="house-valuation-error" style="margin-top:12px"><%= a.photo_error || 'Could not analyse photos.' %></p>

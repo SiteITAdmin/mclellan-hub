@@ -1,0 +1,86 @@
+{
+  "scene": {
+    "type": "choice",
+    "instructions": "Which view best describes the main subject of `photo`?",
+    "criteria": {
+      "outside": "Garden, yard, side passage, drive, building exterior or balcony.",
+      "washroom": "Bathroom, en suite, shower room or cloakroom.",
+      "kitchen_utility": "Kitchen, utility area or boiler cupboard.",
+      "other_inside": "Another indoor space.",
+      "non_photo": "Floor plan, map, rendering or brochure graphic.",
+      "unclear": "Cannot tell."
+    }
+  },
+  "oil_tank": {
+    "type": "noul",
+    "instructions": "Is a domestic heating oil storage tank clearly visible in `photo`? Look for a large moulded or metal tank with a filler cap or supporting base. Colour alone is insufficient. Exclude wheelie bins, water butts and LPG cylinders."
+  },
+  "external_boiler_candidate": {
+    "type": "noul",
+    "instructions": "Does `photo` show an outdoor boiler cabinet with a visible flue?"
+  },
+  "wall_boiler_candidate": {
+    "type": "noul",
+    "instructions": "Does `photo` show a wall-mounted boiler with visible pipework or a flue?"
+  },
+  "wet_radiator": {
+    "type": "noul",
+    "instructions": "Is a radiator with visible plumbing or a radiator valve shown in `photo`? The heating fuel is irrelevant."
+  },
+  "electric_heater": {
+    "type": "noul",
+    "instructions": "Does `photo` show an electric panel or storage heater identifiable by electric controls, vents or wiring? Missing radiator pipes alone are insufficient."
+  },
+  "possible_heat_pump": {
+    "type": "noul",
+    "instructions": "Is there an outdoor fan unit consistent with a heat pump in `photo`?"
+  },
+  "bathing_fixture": {
+    "type": "choice",
+    "instructions": "What bathing fixture can you actually see in the photograph? Exclude diagrams, plans and ordinary kitchen sinks. A striped or frosted shower screen, shower tray, or wall-mounted shower head can be evidence for a shower even when only partly visible.",
+    "criteria": {
+      "bath": "Bathtub, including a shower over a bath.",
+      "separate_shower": "Shower cubicle or wet-room shower, no bath visible.",
+      "both": "Tub and a separate shower area.",
+      "none_visible": "No identifiable bathing fixture in the frame.",
+      "unclear": "Possible fixture obscured or ambiguous."
+    }
+  },
+  "toilet": {
+    "type": "noul",
+    "instructions": "Is a toilet clearly visible in `photo`?"
+  },
+  "washroom_coverage": {
+    "type": "choice",
+    "instructions": "How completely can the washroom layout be seen in `photo`?",
+    "criteria": {
+      "complete": "The whole room is visible, including any space that could fit a bathing fixture.",
+      "partial": "Only part of the room is visible. An area may be hidden or outside the frame.",
+      "unrelated": "No washroom is shown.",
+      "unclear": "The extent of the room cannot be judged."
+    }
+  },
+  "surface_marks": {
+    "type": "noul",
+    "instructions": "Are distinct patches of staining, bubbling or peeling finish visible on a wall or ceiling in `photo`? Exclude ordinary shadows and patterned finishes."
+  },
+  "cracks": {
+    "type": "noul",
+    "instructions": "Is a visible crack in a wall or ceiling clearly distinguishable from a joint, shadow or cable in `photo`?"
+  },
+  "tank_shape": {
+    "type": "choice",
+    "instructions": "Inspect the edges of the garden and beside walls and sheds in `photo`. What is the strongest visual evidence for a large domestic liquid storage tank? Judge the shape even when the contents or filler cap are hidden.",
+    "criteria": {
+      "cylinder": "A large horizontal cylindrical vessel lying on its side, often ribbed, on blocks or a frame.",
+      "box_tank": "A fixed bulky rectangular or rounded storage vessel on a base, with tank features such as a moulded shoulder, top hatch or fill pipe.",
+      "obscured": "A possible large tank is partly hidden or too small to identify.",
+      "other": "Only ordinary garden items such as bins, a small rain barrel, cabinets or a shed are visible.",
+      "none": "No candidate object."
+    }
+  },
+  "oil_candidate": {
+    "type": "noul",
+    "instructions": "Is there a large raised outdoor storage vessel worth inspecting for possible heating oil in `photo`? Consider old metal and modern plastic tanks, including partly hidden ones. Exclude ordinary wheelie bins."
+  }
+}

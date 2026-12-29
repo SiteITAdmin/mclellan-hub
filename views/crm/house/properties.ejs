@@ -107,7 +107,9 @@
       <div class="house-property-grid">
         <% for (const p of visibleProperties) {
              const hb = HEAT_BADGE[p.heating_verdict];
-             const bb = BATH_BADGE[p.bathroom_verdict];
+             const bb = p.confirmed_baths != null
+               ? { text: 'Bathrooms confirmed by you', status: 'approved' }
+               : BATH_BADGE[p.bathroom_verdict];
              const tr = p.tracking;
              const tb = tr ? TRACK_BADGE[tr.listing_state] : null;
              const pc = tr?.latest_price_change;
@@ -190,7 +192,7 @@
           ['Address', p => p.address],
           ['Eircode', p => p.eircode],
           ['Bedrooms', p => p.beds === 0 ? 'Studio' : p.beds],
-          ['Bathrooms', p => p.baths],
+          ['Bathrooms', p => p.confirmed_baths ?? p.baths],
           ['Floor area', p => p.area == null ? null : `${p.area} m²`],
           ['Selling agent', p => p.seller_agency],
           ['7:00 AM → Beacon', p => p.commute ? `${formatCommuteRange(p.commute.am_min, p.commute.am_max)}${p.commute.distance_km != null ? ` (${p.commute.distance_km} km)` : ''}` : null],

@@ -1,0 +1,11 @@
+{
+  "room_identity": {
+    "type": "choice",
+    "instructions": "Compare `first` and `second` from one home. Do they show the same physical washroom? Use fixed features such as window positions, tile transitions, plumbing and fixture layout. Allow for mirrors, perspective and fixtures outside the frame.",
+    "criteria": {
+      "same": "Distinctive fixed features match in the same spatial arrangement.",
+      "different": "Fixed features or layouts are incompatible with a single room.",
+      "unclear": "Insufficient overlap, generic similarities only, or one view does not show a washroom."
+    }
+  }
+}

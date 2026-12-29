@@ -160,6 +160,7 @@ async function processJob(job) {
 
   if (p.task === 'daft_inspect') {
     const res = await houseListing.runDaftInspectTask(p, {
+      screenGallery: require('../lib/crm/house/jev').screen,
       runModel: ({ systemPrompt, userPrompt, documents }) => runSubscriptionText({
         beforeFallback,
         feature: 'crm_house_photos',
