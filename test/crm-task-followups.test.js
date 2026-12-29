@@ -37,6 +37,17 @@ function quoteJob() {
   return { mail, draft, send, book };
 }
 
+function quoteChase(q) {
+  const { send } = quoteJob();
+  tasks.edit(send.id, { status: 'completed' });
+  followups.enqueueNext(q, T + 500);
+  q.reply({ tasks: [{ id: 'T1', followups: [{ direction: 'owed_to_me', who: 'Mary Byrne', action: 'decide on the quote' }] }] });
+  followups.collect(q, parse, T + 600);
+  const [suggestion] = followups.suggested('work');
+  const { atomId } = followups.accept(suggestion.id);
+  return { atomId, chase: promises.makeTask(atomId, T + 700) };
+}
+
 test('quick dates: today, tomorrow and next Monday in Dublin, whatever day it is', () => {
   assert.deepEqual(review.quickDates(at('2026-11-13')), { today: '2026-11-13', tomorrow: '2026-11-14', nextWeek: '2026-11-16' }, 'Friday');
   assert.equal(review.quickDates(at('2026-11-15')).nextWeek, '2026-11-16', 'Sunday: tomorrow is next week');
@@ -214,6 +225,55 @@ test('accepted follow-up promises can be deleted while keeping their notes and t
   assert.equal(tasks.get(mine.task.id).status, 'needsAction');
   assert.equal(tasks.get(mine.task.id).job_id, job.id);
   assert.deepEqual(jobsLib.get(job.id), job);
+});
+
+test('completing a chase without new information cannot generate or revive a follow-up', () => {
+  const q = queue();
+  const { atomId, chase } = quoteChase(q);
+  tasks.edit(chase.id, { title: 'Ring Mary about the quote' });
+  assert.equal(review.act('work', { task: chase.id, do: 'done' }), 'Done: “Ring Mary about the quote”.');
+  assert.equal(followups.enqueueNext(q, T + 1000), false);
+  assert.equal(followups.state('work', T + 1000).thinking, 0);
+
+  // A suggestion and a queued read created before the fix may still exist.
+  crm().prepare(`INSERT INTO followup_suggestions (id, task_id, space, direction, action, state, created_at)
+    VALUES ('old-suggestion', ?, 'work', 'owed_to_me', 'decide on the quote', 'suggested', ?)`).run(chase.id, T);
+  crm().prepare(`INSERT INTO task_followups (task_id, space, status, queue_job_id, ref, created_at)
+    VALUES (?, 'work', 'queued', 'old-read', 'T1', ?)`).run(chase.id, T);
+  assert.deepEqual(followups.suggested('work'), []);
+  assert.equal(followups.pendingCount(), 0);
+  assert.throws(() => followups.accept('old-suggestion'), /already been dealt with/);
+  assert.deepEqual(followups.collect(q, parse, T + 1000), { tasks: 1, suggested: 0 });
+
+  require('../lib/crm/facts').deleteFact(atomId, 'work');
+  crm().prepare('DELETE FROM task_followups WHERE task_id = ?').run(chase.id);
+  followups.notice(T + 1000);
+  assert.equal(followups.enqueueNext(q, T + 1000), false, 'the creation receipt still identifies the chase');
+  assert.equal(tasks.get(chase.id).status, 'completed');
+});
+
+test('a chase completion note can propose new work and a dismissed action stays dismissed', () => {
+  const q = queue();
+  const { chase } = quoteChase(q);
+  const same = { direction: 'owed_to_me', who: 'Mary Byrne', action: 'Decide on the quote', due: '2026-12-29' };
+  const next = { direction: 'mine', action: 'Send the new licensing sheet' };
+  const said = 'Mary Byrne asked for the new licensing sheet.';
+  review.act('work', { task: chase.id, do: 'done', said });
+  assert.equal(followups.enqueueNext(q, T + 1000), true);
+  assert.match(q.sent.at(-1).payload.userPrompt, /This task was a reminder to chase an existing promise/);
+  q.reply({ tasks: [{ id: 'T1', followups: [same, next] }] });
+  assert.equal(followups.collect(q, parse, T + 1100).suggested, 1);
+  const [suggestion] = followups.suggested('work');
+  assert.equal(suggestion.action, next.action);
+  assert.equal(followups.dismiss(suggestion.id), 1);
+
+  tasks.edit(chase.id, { status: 'needsAction' });
+  review.act('work', { task: chase.id, do: 'done', said });
+  assert.equal(followups.enqueueNext(q, T + 1200), true);
+  assert.match(q.sent.at(-1).payload.userPrompt, /marked "Not needed": Send the new licensing sheet/);
+  q.reply({ tasks: [{ id: 'T1', followups: [{ ...next, action: 'send the new licensing sheet.', who: 'Mary Byrne', due: '2026-12-30' }] }] });
+  assert.equal(followups.collect(q, parse, T + 1300).suggested, 0);
+  assert.deepEqual(followups.suggested('work'), []);
 });
 
 test('dismissed, failed, stale and reopened finishes behave; failures are visible and can be asked again', () => {
