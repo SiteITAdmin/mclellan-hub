@@ -1,0 +1,166 @@
+<%
+  const vp = typeof visualProfile !== 'undefined' ? visualProfile : null;
+  const prof = vp?.status === 'done' ? vp.profile : null;
+  const taste = vp?.status === 'done' ? vp.taste : null;
+  const vLabels = typeof visualValueLabels !== 'undefined' ? visualValueLabels : {};
+  const vCats = typeof visualCategories !== 'undefined' ? visualCategories : {};
+  const hasGallery = Array.isArray(listingAnalysis?.images) && listingAnalysis.images.length > 0;
+  const traitVal = obj => {
+    if (!obj) return 'Not clearly seen';
+    const text = vLabels[obj.value] || label(obj.value);
+    const pRef = formatPhotoRef(obj.photos);
+    return pRef ? `${text} (${pRef})` : text;
+  };
+  const noulVal = (obj, yesText) => {
+    if (!obj) return 'Not clearly seen';
+    if (obj.present) {
+      const pRef = formatPhotoRef(obj.photos);
+      return pRef ? `${yesText} (${pRef})` : yesText;
+    }
+    return `Not clearly seen (${Math.round((obj.score || 0) * 100)}% top)`;
+  };
+%>
+<section class="house-section" id="visual-analysis" aria-labelledby="hv-prop-heading"<% if (vp?.status === 'waiting') { %> data-poll-interval="5000"<% } %>>
+  <header class="house-section-head">
+    <div>
+      <h2 id="hv-prop-heading">Deep visual analysis</h2>
+      <p class="house-meta">Room-by-room Jev screening for kitchen, bathroom, garden privacy, home office, and refurbishment traits.</p>
+    </div>
+    <div class="house-actions">
+      <a class="btn small" href="<%= base %>/filter">Advanced filter</a>
+      <% if (hasGallery) { %>
+        <form method="post" action="<%= propertyUrl(p.id) %>/visual">
+          <input type="hidden" name="force" value="1">
+          <button class="btn small <%= prof ? '' : 'primary' %>" type="submit"><%= prof ? 'Re-analyse visual traits' : 'Analyse visual traits' %></button>
+        </form>
+      <% } %>
+    </div>
+  </header>
+
+  <% if (vp?.status === 'waiting') { %>
+    <noscript><meta http-equiv="refresh" content="6"></noscript>
+    <div class="house-gap-box" role="status">
+      <p>Your home worker is running deep visual checks on this property's gallery. Results appear automatically.</p>
+    </div>
+  <% } else if (vp?.status === 'failed') { %>
+    <p class="house-valuation-error" role="alert"><%= vp.error || 'Visual analysis could not complete.' %></p>
+  <% } %>
+
+  <% if (prof) { %>
+    <div class="hv-prop-meta house-area-pills">
+      <span class="house-status" data-status="approved">Fit score <%= prof.summary_scores?.base_visual_score ?? '—' %></span>
+      <% if (taste?.overall_score != null) { %>
+        <span class="hv-taste-pill">Taste match <%= taste.overall_score %>%</span>
+      <% } %>
+      <% if (vp.stats?.scanned != null) { %>
+        <span class="house-meta">Screened <%= vp.stats.scanned %> photos<% if (vp.stats.skipped_plans) { %> · skipped <%= vp.stats.skipped_plans %> plans/graphics<% } %></span>
+      <% } %>
+    </div>
+
+    <dl class="hv-ledger hv-ledger-prop">
+      <div>
+        <dt>Kitchen &amp; utility (<%= prof.kitchen?.photo_count || 0 %>)</dt>
+        <dd>
+          <span>Quality: <%= traitVal(prof.kitchen?.quality) %></span>
+          <span>Dishwasher: <%= traitVal(prof.kitchen?.dishwasher) %></span>
+          <span>Utility room: <%= noulVal(prof.kitchen?.utility_room, 'Visible') %></span>
+          <span>Island / dining: <%= noulVal(prof.kitchen?.island_or_dining, 'Visible') %></span>
+          <span>Daylight: <%= traitVal(prof.kitchen?.light) %></span>
+        </dd>
+      </div>
+      <div>
+        <dt>Bathrooms (<%= prof.washroom?.photo_count || 0 %>)</dt>
+        <dd>
+          <span>Walk-in shower: <%= noulVal(prof.washroom?.walk_in_shower, 'Visible') %></span>
+          <span>Condition: <%= traitVal(prof.washroom?.quality) %></span>
+          <span>Full bath: <%= noulVal(prof.washroom?.bath_present, 'Visible') %></span>
+          <span>Window: <%= noulVal(prof.washroom?.window, 'Visible') %></span>
+        </dd>
+      </div>
+      <div>
+        <dt>Garden &amp; exterior (<%= prof.outside?.photo_count || 0 %>)</dt>
+        <dd>
+          <span>Rear garden privacy: <%= traitVal(prof.outside?.garden_privacy) %></span>
+          <span>Rear garden size: <%= traitVal(prof.outside?.garden_size) %></span>
+          <span>Off-street parking: <%= traitVal(prof.outside?.parking) %></span>
+          <span>Side entrance: <%= noulVal(prof.outside?.side_entrance, 'Visible') %></span>
+          <span>Shed / outbuilding: <%= noulVal(prof.outside?.shed, 'Visible') %></span>
+          <span>Exterior upkeep: <%= traitVal(prof.outside?.exterior_condition) %></span>
+        </dd>
+      </div>
+      <div>
+        <dt>Office, light &amp; refurb (<%= prof.interior?.photo_count || 0 %>)</dt>
+        <dd>
+          <span>Usable home office: <%= noulVal(prof.interior?.usable_home_office, 'Visible') %></span>
+          <span>Space for 2 desks: <%= noulVal(prof.interior?.two_desk_space, 'Visible') %></span>
+          <span>Refurb level: <%= traitVal(prof.interior?.refurbishment_level) %></span>
+          <span>Natural light: <%= traitVal(prof.interior?.natural_light) %></span>
+          <span>Window glazing: <%= traitVal(prof.interior?.glazing) %></span>
+          <span>Open-plan living: <%= noulVal(prof.interior?.open_plan_living, 'Visible') %></span>
+        </dd>
+      </div>
+    </dl>
+
+    <% if (taste?.categories && Object.keys(taste.categories).length) { %>
+      <div class="house-area-pills" style="margin-top:12px">
+        <% for (const [cat, tData] of Object.entries(taste.categories)) { %>
+          <span class="hv-taste-pill"><%= vCats[cat] || label(cat) %>: <%= tData.score %>% (best Photo <%= tData.best_photo %>)</span>
+        <% } %>
+      </div>
+    <% } %>
+
+    <% if (vp.query_hits && vp.query_hits.length) { %>
+      <h3>Custom photo checks</h3>
+      <ul class="house-evidence-list">
+        <% for (const qh of vp.query_hits) { %>
+          <li>
+            <strong><%= qh.label %>:</strong>
+            <% if (qh.status === 'done') { %>
+              <%= qh.matched ? `Match (${Math.round((qh.max_score || 0) * 100)}%)${qh.matched_photos?.length ? ` · ${formatPhotoRef(qh.matched_photos.map(h => h.number))}` : ''}` : `Not seen (${Math.round((qh.max_score || 0) * 100)}% top across ${qh.checked_photos} photos)` %>
+            <% } else if (qh.status === 'waiting' || qh.status === 'pending') { %>
+              Queued…
+            <% } else { %>
+              Unavailable
+            <% } %>
+          </li>
+        <% } %>
+      </ul>
+    <% } %>
+
+    <% if (hasGallery && prof.photos?.length) { %>
+      <details class="house-aging">
+        <summary>Pin a gallery photo as a taste reference</summary>
+        <p class="house-meta">Your home worker fetches the selected gallery photo and saves it to <a class="house-inline" href="<%= base %>/filter#taste-studio">Taste references</a>.</p>
+        <form class="house-filters" method="post" action="<%= base %>/filter/refs/from-property">
+          <input type="hidden" name="property_id" value="<%= p.id %>">
+          <label>Gallery photo
+            <select class="input" name="photo_no" required>
+              <% for (const ph of prof.photos) { %>
+                <option value="<%= ph.number %>">Photo <%= ph.number %> · <%= label(ph.view || ph.scene) %><%= ph.summary_tags?.length ? ` (${ph.summary_tags.slice(0, 2).join(', ')})` : '' %></option>
+              <% } %>
+            </select>
+          </label>
+          <label>Category
+            <select class="input" name="category" required>
+              <% for (const [cat, name] of Object.entries(vCats)) { %>
+                <option value="<%= cat %>"><%= name %></option>
+              <% } %>
+            </select>
+          </label>
+          <label>Preference
+            <select class="input" name="stance" required>
+              <option value="like">Like</option>
+              <option value="avoid">Avoid</option>
+            </select>
+          </label>
+          <label>Note (optional)
+            <input type="text" class="input" name="label" maxlength="120" placeholder="e.g. lovely bright kitchen">
+          </label>
+          <button class="btn primary" type="submit">Pin reference</button>
+        </form>
+      </details>
+    <% } %>
+  <% } else if (!vp || vp.status === 'idle' || vp.status === 'queued') { %>
+    <p class="house-empty"><%= hasGallery ? 'Not analysed yet. Click “Analyse visual traits” or let the background queue scan it automatically.' : 'No saved Daft gallery photos are available for deep visual screening yet.' %></p>
+  <% } %>
+</section>

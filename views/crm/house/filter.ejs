@@ -1,0 +1,610 @@
+<%
+  const s = visualStats;
+  const f = visualFilters;
+  const vLabels = visualValueLabels;
+  const activeQueries = visualQueries.filter(q => (q.counts?.pending || 0) > 0 || (q.counts?.waiting || 0) > 0);
+  const polling = s.waiting > 0 || s.queued > 0 || activeQueries.length > 0;
+  const pct = s.activeTotal > 0 ? Math.round((s.activeAnalysed / s.activeTotal) * 100) : 0;
+  const budgetM = (s.budgetTokens / 1_000_000).toFixed(1);
+  const limitM = Math.round(s.budgetLimit / 1_000_000);
+  const estSpend = (s.budgetTokens * 0.000000042).toFixed(2);
+  const hasFundFilter = Boolean(f.stage || f.listingStatus || f.minPrice != null || f.maxPrice != null || f.minBeds != null || f.minBaths != null || f.realTwoBaths || f.maxCommute != null || f.minBroadband || f.minBer || f.propertyType || f.heating || f.excludeOil || f.includeUnanalysed);
+  const mustHaves = [
+    ['privateGarden', 'Private garden'],
+    ['walkInShower', 'Walk-in shower'],
+    ['hasOffice', 'Usable home office'],
+    ['twoDesks', 'Space for 2 desks'],
+    ['dishwasherOk', 'Dishwasher / space'],
+    ['utilityRoom', 'Utility room'],
+    ['kitchenIsland', 'Island / dining kitchen'],
+    ['sideEntrance', 'Side entrance'],
+    ['offStreetParking', 'Off-street parking'],
+    ['gardenShed', 'Shed / outbuilding'],
+    ['openPlan', 'Open-plan living'],
+    ['brightInterior', 'Bright interior'],
+    ['washroomWindow', 'Washroom window'],
+    ['bathPresent', 'Bathtub'],
+  ];
+  const traitLine = (obj, fallback = 'Not seen') => {
+    if (!obj) return fallback;
+    const text = vLabels[obj.value] || label(obj.value);
+    const pRef = formatPhotoRef(obj.photos);
+    return pRef ? `${text} (${pRef})` : text;
+  };
+  const noulLine = (obj, yesText, noText = 'Not clearly seen') => {
+    if (!obj) return noText;
+    if (obj.present) {
+      const pRef = formatPhotoRef(obj.photos);
+      return pRef ? `${yesText} (${pRef})` : yesText;
+    }
+    return noText;
+  };
+  const pendingBackfill = Math.max(0, s.activeTotal - s.activeAnalysed) + s.stale;
+%>
+
+<section class="house-section hv-status" aria-labelledby="hv-heading"<% if (polling) { %> data-poll-interval="5000"<% } %>>
+  <% if (polling) { %><noscript><meta http-equiv="refresh" content="8"></noscript><% } %>
+  <div class="hv-status-top">
+    <div>
+      <h2 id="hv-heading">Advanced photo filter</h2>
+      <p class="house-meta">
+        Jev analyses every room photo for condition, garden privacy, office space, walk-in showers, and your own taste references.
+        <% if (s.paused) { %>Background analysis is paused.<% } else if (s.waiting > 0) { %>Screening 1 property now (<%= s.queued %> queued).<% } else if (s.queued > 0) { %><%= s.queued %> queued for the home worker.<% } %>
+      </p>
+    </div>
+    <div class="house-actions">
+      <a class="btn small" href="#taste-studio">Taste references (<%= s.refsCount %>)</a>
+      <a class="btn small" href="#custom-queries">Ask the photos (<%= s.queriesCount %>)</a>
+      <% if (pendingBackfill > 0) { %>
+        <form method="post" action="<%= base %>/filter/analyze-all">
+          <button class="btn primary small" type="submit">Analyse remaining (<%= pendingBackfill %>)</button>
+        </form>
+      <% } %>
+      <form method="post" action="<%= base %>/filter/pause">
+        <input type="hidden" name="paused" value="<%= s.paused ? '0' : '1' %>">
+        <button class="btn small" type="submit"><%= s.paused ? 'Resume' : 'Pause' %></button>
+      </form>
+    </div>
+  </div>
+
+  <div class="hv-progress-wrap">
+    <div class="hv-progress-bar" role="progressbar" aria-valuenow="<%= pct %>" aria-valuemin="0" aria-valuemax="100" aria-label="Live property photo analysis progress">
+      <span style="width: <%= pct %>%"></span>
+    </div>
+    <div class="hv-progress-meta">
+      <span><strong><%= s.activeAnalysed %> of <%= s.activeTotal %></strong> live galleries analysed (<%= s.analysed %> of <%= s.totalWithGallery %> total<% if (s.failed) { %> · <%= s.failed %> failed<% } %><% if (s.stale) { %> · <%= s.stale %> updating<% } %>)</span>
+      <span>Jev budget: <%= budgetM %>M / <%= limitM %>M tokens (~$<%= estSpend %>)</span>
+    </div>
+  </div>
+
+  <nav class="hv-presets" aria-label="Filter presets">
+    <% for (const preset of visualPresets) { %>
+      <a class="hv-preset<%= f.preset === preset.id ? ' is-active' : '' %>" href="<%= base %>/filter?preset=<%= encodeURIComponent(preset.id) %>" title="<%= preset.summary %>">
+        <%= preset.label %>
+      </a>
+    <% } %>
+    <% if (activeChips.length || f.preset) { %>
+      <a class="house-inline hv-preset-clear" href="<%= base %>/filter">Clear all</a>
+    <% } %>
+  </nav>
+</section>
+
+<div class="hv-workbench">
+  <aside class="hv-rail" aria-label="Property visual filters">
+    <button class="btn small hv-mobile-toggle" type="button" data-filter-toggle aria-expanded="false" aria-controls="hv-filter-panel">
+      Filters<% if (activeChips.length) { %> (<%= activeChips.length %>)<% } %>
+    </button>
+    <form id="hv-filter-panel" class="hv-rail-panel" method="get" action="<%= base %>/filter">
+      <div class="hv-rail-block">
+        <label class="hv-field">
+          <span>Search</span>
+          <input type="search" class="input" name="q" value="<%= f.q %>" placeholder="Address, Eircode, agent">
+        </label>
+        <label class="hv-field">
+          <span>Sort by</span>
+          <select class="input" name="sort">
+            <option value="visual_fit" <% if (f.sort === 'visual_fit') { %>selected<% } %>>Best visual match</option>
+            <option value="taste_desc" <% if (f.sort === 'taste_desc') { %>selected<% } %>>Highest taste score</option>
+            <option value="price_asc" <% if (f.sort === 'price_asc') { %>selected<% } %>>Lowest price</option>
+            <option value="price_desc" <% if (f.sort === 'price_desc') { %>selected<% } %>>Highest price</option>
+            <option value="commute_asc" <% if (f.sort === 'commute_asc') { %>selected<% } %>>Shortest 7am Beacon commute</option>
+            <option value="recent" <% if (f.sort === 'recent') { %>selected<% } %>>Recently updated</option>
+          </select>
+        </label>
+      </div>
+
+      <details class="hv-group" open>
+        <summary>Photo must-haves</summary>
+        <div class="hv-pill-grid">
+          <% for (const [key, text] of mustHaves) { %>
+            <label class="hv-pill-toggle">
+              <input type="checkbox" name="<%= key %>" value="1" <% if (f[key]) { %>checked<% } %>>
+              <span><%= text %></span>
+            </label>
+          <% } %>
+        </div>
+      </details>
+
+      <details class="hv-group" open>
+        <summary>Condition, garden &amp; parking</summary>
+        <div class="hv-field-stack">
+          <label class="hv-field"><span>Kitchen condition</span>
+            <select class="input" name="kitchenQuality">
+              <option value="">Any</option>
+              <option value="modern_ready" <% if (f.kitchenQuality === 'modern_ready') { %>selected<% } %>>Modern ready</option>
+              <option value="usable_plus" <% if (f.kitchenQuality === 'usable_plus') { %>selected<% } %>>Usable or modern</option>
+              <option value="needs_replacing" <% if (f.kitchenQuality === 'needs_replacing') { %>selected<% } %>>Needs replacing</option>
+            </select>
+          </label>
+          <label class="hv-field"><span>Bathroom condition</span>
+            <select class="input" name="bathroomQuality">
+              <option value="">Any</option>
+              <option value="modern_ready" <% if (f.bathroomQuality === 'modern_ready') { %>selected<% } %>>Modern ready</option>
+              <option value="usable_plus" <% if (f.bathroomQuality === 'usable_plus') { %>selected<% } %>>Usable or modern</option>
+              <option value="needs_replacing" <% if (f.bathroomQuality === 'needs_replacing') { %>selected<% } %>>Needs replacing</option>
+            </select>
+          </label>
+          <label class="hv-field"><span>Max refurbishment needed</span>
+            <select class="input" name="maxRefurb">
+              <option value="">Any</option>
+              <option value="turnkey" <% if (f.maxRefurb === 'turnkey') { %>selected<% } %>>Turnkey only</option>
+              <option value="cosmetic_refresh" <% if (f.maxRefurb === 'cosmetic_refresh') { %>selected<% } %>>Up to cosmetic refresh</option>
+              <option value="moderate_updating" <% if (f.maxRefurb === 'moderate_updating') { %>selected<% } %>>Up to moderate updating</option>
+            </select>
+          </label>
+          <label class="hv-field"><span>Min refurbishment (projects)</span>
+            <select class="input" name="minRefurb">
+              <option value="">Any</option>
+              <option value="moderate_updating" <% if (f.minRefurb === 'moderate_updating') { %>selected<% } %>>Moderate updating+</option>
+              <option value="extensive_refurb" <% if (f.minRefurb === 'extensive_refurb') { %>selected<% } %>>Extensive refurb</option>
+            </select>
+          </label>
+          <label class="hv-field"><span>Garden privacy</span>
+            <select class="input" name="gardenPrivacy">
+              <option value="">Any</option>
+              <option value="private" <% if (f.gardenPrivacy === 'private') { %>selected<% } %>>Private only</option>
+              <option value="not_heavy" <% if (f.gardenPrivacy === 'not_heavy') { %>selected<% } %>>Not heavily overlooked</option>
+              <option value="heavily_overlooked" <% if (f.gardenPrivacy === 'heavily_overlooked') { %>selected<% } %>>Heavily overlooked</option>
+            </select>
+          </label>
+          <label class="hv-field"><span>Garden size</span>
+            <select class="input" name="gardenSize">
+              <option value="">Any</option>
+              <option value="generous" <% if (f.gardenSize === 'generous') { %>selected<% } %>>Generous</option>
+              <option value="modest_plus" <% if (f.gardenSize === 'modest_plus') { %>selected<% } %>>Modest or larger</option>
+              <option value="compact_courtyard" <% if (f.gardenSize === 'compact_courtyard') { %>selected<% } %>>Compact courtyard</option>
+            </select>
+          </label>
+          <label class="hv-field"><span>Window glazing</span>
+            <select class="input" name="glazing">
+              <option value="">Any</option>
+              <option value="modern_glazing" <% if (f.glazing === 'modern_glazing') { %>selected<% } %>>Modern glazing</option>
+              <option value="not_single" <% if (f.glazing === 'not_single') { %>selected<% } %>>Exclude dated single glazing</option>
+              <option value="dated_single" <% if (f.glazing === 'dated_single') { %>selected<% } %>>Dated single glazing</option>
+            </select>
+          </label>
+          <label class="hv-field"><span>Exterior upkeep</span>
+            <select class="input" name="exteriorCondition">
+              <option value="">Any</option>
+              <option value="well_kept" <% if (f.exteriorCondition === 'well_kept') { %>selected<% } %>>Well kept</option>
+              <option value="average_plus" <% if (f.exteriorCondition === 'average_plus') { %>selected<% } %>>Average or better</option>
+              <option value="tired_or_overgrown" <% if (f.exteriorCondition === 'tired_or_overgrown') { %>selected<% } %>>Tired or overgrown</option>
+            </select>
+          </label>
+        </div>
+      </details>
+
+      <details class="hv-group"<% if (visualRefs.length || visualQueries.length || f.minTaste != null || f.customQuery.length) { %> open<% } %>>
+        <summary>Taste &amp; custom questions</summary>
+        <div class="hv-field-stack">
+          <label class="hv-field"><span>Minimum taste match (%)</span>
+            <input type="number" class="input" name="minTaste" value="<%= f.minTaste ?? '' %>" min="0" max="100" step="5" placeholder="e.g. 60">
+          </label>
+          <label class="hv-field"><span>Taste category focus</span>
+            <select class="input" name="tasteCategory">
+              <option value="overall" <% if (f.tasteCategory === 'overall') { %>selected<% } %>>Overall average</option>
+              <% for (const [k, name] of Object.entries(visualCategories)) { %>
+                <option value="<%= k %>" <% if (f.tasteCategory === k) { %>selected<% } %>><%= name %></option>
+              <% } %>
+            </select>
+          </label>
+          <% if (visualQueries.length) { %>
+            <div class="hv-custom-checks">
+              <span class="hv-sub-label">Saved photo questions</span>
+              <% for (const q of visualQueries) { %>
+                <label class="house-check">
+                  <input type="checkbox" name="customQuery" value="<%= q.id %>" <% if (f.customQuery.includes(q.id)) { %>checked<% } %>>
+                  <span><%= q.label %> (<%= q.counts?.matched || 0 %>)</span>
+                </label>
+              <% } %>
+            </div>
+          <% } else { %>
+            <p class="house-meta"><a class="house-inline" href="#custom-queries">Add a custom question</a> to filter by any visual detail.</p>
+          <% } %>
+        </div>
+      </details>
+
+      <details class="hv-group"<% if (hasFundFilter) { %> open<% } %>>
+        <summary>Fundamentals</summary>
+        <div class="hv-field-stack">
+          <label class="hv-field"><span>Daft status</span>
+            <select class="input" name="listingStatus">
+              <option value="">All listings</option>
+              <option value="active" <% if (f.listingStatus === 'active') { %>selected<% } %>>Live on Daft</option>
+              <option value="sale_agreed" <% if (f.listingStatus === 'sale_agreed') { %>selected<% } %>>Sale agreed</option>
+              <option value="removed" <% if (f.listingStatus === 'removed') { %>selected<% } %>>Removed (watching sold)</option>
+              <option value="sold" <% if (f.listingStatus === 'sold') { %>selected<% } %>>Sold price found</option>
+              <option value="price_changed" <% if (f.listingStatus === 'price_changed') { %>selected<% } %>>Price changed</option>
+            </select>
+          </label>
+          <label class="hv-field"><span>Stage</span>
+            <select class="input" name="stage">
+              <option value="">All stages</option>
+              <% for (const [value, name] of Object.entries(stages)) { %>
+                <option value="<%= value %>" <% if (value === f.stage) { %>selected<% } %>><%= name %></option>
+              <% } %>
+            </select>
+          </label>
+          <div class="hv-two-col">
+            <label class="hv-field"><span>Min €</span>
+              <input type="number" class="input" name="minPrice" value="<%= f.minPrice ?? '' %>" min="0" step="5000" inputmode="numeric">
+            </label>
+            <label class="hv-field"><span>Max €</span>
+              <input type="number" class="input" name="maxPrice" value="<%= f.maxPrice ?? '' %>" min="0" step="5000" inputmode="numeric">
+            </label>
+          </div>
+          <div class="hv-two-col">
+            <label class="hv-field"><span>Min beds</span>
+              <select class="input" name="minBeds">
+                <option value="">Any</option>
+                <% for (const n of [1, 2, 3, 4, 5]) { %><option value="<%= n %>" <% if (f.minBeds === n) { %>selected<% } %>><%= n %>+</option><% } %>
+              </select>
+            </label>
+            <label class="hv-field"><span>Min baths</span>
+              <select class="input" name="minBaths">
+                <option value="">Any</option>
+                <% for (const n of [1, 2, 3, 4]) { %><option value="<%= n %>" <% if (f.minBaths === n) { %>selected<% } %>><%= n %>+</option><% } %>
+              </select>
+            </label>
+          </div>
+          <label class="house-check">
+            <input type="checkbox" name="realTwoBaths" value="1" <% if (f.realTwoBaths) { %>checked<% } %>>
+            <span>2+ real bath/shower rooms verified</span>
+          </label>
+          <label class="hv-field"><span>Max 7am Beacon commute</span>
+            <select class="input" name="maxCommute">
+              <option value="">Any</option>
+              <% for (const m of [20, 30, 45, 60]) { %><option value="<%= m %>" <% if (f.maxCommute === m) { %>selected<% } %>>≤ <%= m %> min</option><% } %>
+            </select>
+          </label>
+          <label class="hv-field"><span>Broadband</span>
+            <select class="input" name="minBroadband">
+              <option value="">Any</option>
+              <option value="full_fibre" <% if (f.minBroadband === 'full_fibre') { %>selected<% } %>>Full Fibre (500Mb+)</option>
+              <option value="gigabit" <% if (f.minBroadband === 'gigabit') { %>selected<% } %>>Gigabit (1Gb+)</option>
+            </select>
+          </label>
+          <label class="hv-field"><span>Minimum BER</span>
+            <select class="input" name="minBer">
+              <option value="">Any</option>
+              <% for (const b of ['A1','A2','A3','B1','B2','B3','C1','C2','C3','D1','D2','E1']) { %>
+                <option value="<%= b %>" <% if (f.minBer === b) { %>selected<% } %>><%= b %> or better</option>
+              <% } %>
+            </select>
+          </label>
+          <% if (visualPropertyTypes.length) { %>
+            <label class="hv-field"><span>Property type</span>
+              <select class="input" name="propertyType">
+                <option value="">Any</option>
+                <% for (const t of visualPropertyTypes) { %>
+                  <option value="<%= t %>" <% if (f.propertyType === t) { %>selected<% } %>><%= t %></option>
+                <% } %>
+              </select>
+            </label>
+          <% } %>
+          <label class="hv-field"><span>Heating (listed or photo)</span>
+            <select class="input" name="heating">
+              <option value="">Any</option>
+              <option value="gas" <% if (f.heating === 'gas') { %>selected<% } %>>Gas</option>
+              <option value="heat_pump" <% if (f.heating === 'heat_pump') { %>selected<% } %>>Heat pump</option>
+              <option value="oil" <% if (f.heating === 'oil') { %>selected<% } %>>Oil / oil tank seen</option>
+              <option value="electric" <% if (f.heating === 'electric') { %>selected<% } %>>Electric</option>
+              <option value="district" <% if (f.heating === 'district') { %>selected<% } %>>District</option>
+            </select>
+          </label>
+          <label class="house-check">
+            <input type="checkbox" name="excludeOil" value="1" <% if (f.excludeOil) { %>checked<% } %>>
+            <span>Exclude oil heating / oil tanks</span>
+          </label>
+          <label class="house-check">
+            <input type="checkbox" name="includeUnanalysed" value="1" <% if (f.includeUnanalysed) { %>checked<% } %>>
+            <span>Include properties awaiting photo scan</span>
+          </label>
+        </div>
+      </details>
+
+      <div class="hv-rail-actions">
+        <button class="btn primary" type="submit">Apply filters</button>
+        <a class="btn text small" href="<%= base %>/filter">Reset</a>
+      </div>
+    </form>
+  </aside>
+
+  <div class="hv-results">
+    <div class="hv-results-head">
+      <div>
+        <p class="hv-count"><strong><%= visualResults.length %></strong> <%= visualResults.length === 1 ? 'property matches' : 'properties match' %></p>
+        <% if (hiddenUnanalysed > 0 && !f.includeUnanalysed) { %>
+          <p class="house-meta">
+            <%= hiddenUnanalysed %> <%= hiddenUnanalysed === 1 ? 'property is' : 'properties are' %> hidden while awaiting deep photo analysis.
+            <a class="house-inline" href="<%= showUnanalysedHref %>">Show them</a>
+          </p>
+        <% } %>
+      </div>
+      <a class="house-inline" href="<%= base %>/properties">Classic grid view</a>
+    </div>
+
+    <% if (activeChips.length) { %>
+      <ul class="hv-chips" aria-label="Active filters">
+        <% for (const chip of activeChips) { %>
+          <li><a class="hv-chip" href="<%= chip.removeHref %>" aria-label="Remove filter <%= chip.label %>"><%= chip.label %> <span aria-hidden="true">×</span></a></li>
+        <% } %>
+      </ul>
+    <% } %>
+
+    <% if (!visualResults.length) { %>
+      <div class="house-section house-empty-card">
+        <h3>No properties match these filters</h3>
+        <p>
+          <% if (hiddenUnanalysed > 0) { %>
+            <%= hiddenUnanalysed %> properties haven't been analysed yet. Let the home worker finish scanning, or loosen a visual filter.
+          <% } else { %>
+            Try removing one or two must-have filters or switching to a broader preset above.
+          <% } %>
+        </p>
+        <div class="house-actions">
+          <a class="btn" href="<%= base %>/filter">Clear filters</a>
+          <% if (pendingBackfill > 0) { %>
+            <form method="post" action="<%= base %>/filter/analyze-all">
+              <button class="btn primary" type="submit">Analyse remaining (<%= pendingBackfill %>)</button>
+            </form>
+          <% } %>
+        </div>
+      </div>
+    <% } else { %>
+      <div class="hv-cards">
+        <% for (const item of visualResults) {
+             const p = item.property;
+             const vp = item.visual;
+             const prof = vp?.status === 'done' ? vp.profile : null;
+             const cardPhoto = propertyPhotoUrl(p);
+             const cardBaths = actualBathrooms(p);
+             const cardVal = valuationsById.get(p.id);
+             const daftHref = linkUrl(p.url);
+             const svHref = streetViewUrl(p);
+             const tr = p.tracking;
+             const matchedQ = item.queryHits.filter(h => h.status === 'done' && h.matched);
+        %>
+          <article class="hv-card">
+            <div class="hv-card-media">
+              <a class="house-card-photo hv-card-photo" href="<%= propertyUrl(p.id) %>">
+                <% if (cardPhoto) { %>
+                  <img src="<%= cardPhoto %>" alt="<%= p.title %>" loading="lazy">
+                <% } else { %>
+                  <div class="house-print-placeholder hv-photo-empty"><span>No photo</span></div>
+                <% } %>
+                <% if (p.listing_ber) { %><span class="house-ber-stamp house-ber-stamp-sm">BER <%= p.listing_ber %></span><% } %>
+                <% if (item.fitScore != null) { %>
+                  <span class="hv-score-badge" title="Visual fit score"><%= item.fitScore %> fit</span>
+                <% } %>
+                <% if (item.tasteScore != null) { %>
+                  <span class="hv-taste-badge" title="Taste match score against your reference photos"><%= item.tasteScore %>% taste</span>
+                <% } %>
+              </a>
+            </div>
+
+            <div class="hv-card-body">
+              <header class="hv-card-head">
+                <div>
+                  <h3><a href="<%= propertyUrl(p.id) %>"><%= p.title %></a></h3>
+                  <% if (p.address && p.address !== p.title) { %><p class="house-meta"><%= p.address %></p><% } %>
+                </div>
+                <div class="hv-card-price">
+                  <strong><%= p.asking_price == null ? 'Price TBC' : cost(p.asking_price) %></strong>
+                  <% if (tr?.sold_status === 'found' && tr.sold_price) { %>
+                    <span class="house-meta">Sold <%= cost(tr.sold_price) %></span>
+                  <% } else if (cardVal?.status === 'ready' && Number.isFinite(cardVal.mid)) { %>
+                    <span class="house-meta">Est. <%= cost(cardVal.mid) %></span>
+                  <% } %>
+                </div>
+              </header>
+
+              <p class="hv-card-facts">
+                <%= [
+                  p.beds == null ? '' : p.beds === 0 ? 'Studio' : `${p.beds} bed`,
+                  cardBaths.value !== '—' ? cardBaths.value : '',
+                  p.area == null ? '' : `${p.area} m²`,
+                  p.commute ? `7am Beacon ${formatCommuteRange(p.commute.am_min, p.commute.am_max)}` : '',
+                  p.broadband?.status === 'ok' ? (p.broadband.full_fibre ? `Fibre ${formatBroadbandSpeed(p.broadband.max_speed_mbps)}` : p.broadband.tier_label) : '',
+                ].filter(Boolean).join(' · ') %>
+              </p>
+
+              <div class="house-area-pills hv-card-pills">
+                <span class="house-status" data-status="<%= p.status %>"><%= stages[p.status] || label(p.status) %></span>
+                <% if (tr?.listing_state === 'sale_agreed') { %><span class="house-status" data-status="submitted">Sale agreed</span><% } %>
+                <% if (tr?.listing_state === 'removed') { %><span class="house-status" data-status="declined">Removed · sold watch</span><% } %>
+                <% if (p.oil_tank_visible || p.heating_verdict === 'oil_tank_visible') { %>
+                  <span class="house-status" data-status="declined">Oil tank seen</span>
+                <% } else if (p.heating_verdict === 'electric_visible') { %>
+                  <span class="house-status" data-status="declined">Electric heating</span>
+                <% } else if (p.heating_verdict === 'gas_likely') { %>
+                  <span class="house-status" data-status="approved">Gas likely</span>
+                <% } %>
+                <% for (const mq of matchedQ) { %>
+                  <span class="house-status" data-status="approved"><%= mq.label %><% if (mq.matched_photos?.length) { %> (<%= formatPhotoRef(mq.matched_photos.map(h => h.number)) %>)<% } %></span>
+                <% } %>
+              </div>
+
+              <% if (prof) { %>
+                <dl class="hv-ledger">
+                  <div>
+                    <dt>Kitchen</dt>
+                    <dd><%= [traitLine(prof.kitchen?.quality), prof.kitchen?.dishwasher?.value === 'dishwasher_visible' ? `Dishwasher (${formatPhotoRef(prof.kitchen.dishwasher.photos)})` : (prof.kitchen?.dishwasher?.value === 'space_likely' ? 'Dishwasher space likely' : ''), prof.kitchen?.utility_room?.present ? 'Utility room' : ''].filter(Boolean).join(' · ') || 'Not pictured' %></dd>
+                  </div>
+                  <div>
+                    <dt>Bathrooms</dt>
+                    <dd><%= [noulLine(prof.washroom?.walk_in_shower, 'Walk-in shower', 'No walk-in seen'), traitLine(prof.washroom?.quality, '')].filter(Boolean).join(' · ') %></dd>
+                  </div>
+                  <div>
+                    <dt>Garden &amp; parking</dt>
+                    <dd><%= [traitLine(prof.outside?.garden_privacy, ''), traitLine(prof.outside?.parking, ''), prof.outside?.side_entrance?.present ? `Side entrance (${formatPhotoRef(prof.outside.side_entrance.photos)})` : ''].filter(Boolean).join(' · ') || 'Not pictured' %></dd>
+                  </div>
+                  <div>
+                    <dt>Office &amp; refurb</dt>
+                    <dd><%= [traitLine(prof.interior?.refurbishment_level, ''), prof.interior?.two_desk_space?.present ? `2 desks (${formatPhotoRef(prof.interior.two_desk_space.photos)})` : (prof.interior?.usable_home_office?.present ? `Home office (${formatPhotoRef(prof.interior.usable_home_office.photos)})` : ''), traitLine(prof.interior?.natural_light, '')].filter(Boolean).join(' · ') || 'Not pictured' %></dd>
+                  </div>
+                </dl>
+              <% } else { %>
+                <p class="house-meta hv-card-pending">
+                  <% if (vp?.status === 'waiting') { %>Deep photo analysis running on your home worker…
+                  <% } else if (vp?.status === 'queued') { %>Queued for deep photo analysis.
+                  <% } else if (vp?.status === 'failed') { %>Analysis failed: <%= vp.error || 'retry below' %>
+                  <% } else { %>Awaiting deep photo analysis for kitchen, garden privacy, office, and refurbishment traits.<% } %>
+                </p>
+              <% } %>
+
+              <footer class="hv-card-foot">
+                <a class="house-inline" href="<%= propertyUrl(p.id) %>">Open dossier</a>
+                <% if (daftHref) { %><a class="house-source" href="<%= daftHref %>" target="_blank" rel="noopener noreferrer"><%= listingLabel(daftHref) %></a><% } %>
+                <% if (svHref) { %><a class="house-source" href="<%= svHref %>" target="_blank" rel="noopener noreferrer">Street View ↗</a><% } %>
+                <form method="post" action="<%= propertyUrl(p.id) %>/visual" class="hv-inline-form">
+                  <input type="hidden" name="force" value="1">
+                  <input type="hidden" name="return_to" value="<%= filterReturnTo %>">
+                  <button class="btn text small" type="submit"><%= prof ? 'Re-analyse photos' : 'Analyse photos' %></button>
+                </form>
+              </footer>
+            </div>
+          </article>
+        <% } %>
+      </div>
+    <% } %>
+  </div>
+</div>
+
+<section class="house-section hv-studio" id="taste-studio" aria-labelledby="hv-taste-heading">
+  <header class="house-section-head">
+    <div>
+      <h2 id="hv-taste-heading">Personalised taste references</h2>
+      <p class="house-meta">Upload examples of rooms you like or want to avoid (up to 3 likes and 2 avoids per category). Updating references re-scores existing galleries without re-running built-in room checks.</p>
+    </div>
+  </header>
+
+  <div class="hv-ref-groups">
+    <% for (const [cat, catLabel] of Object.entries(visualCategories)) {
+         const items = visualRefs.filter(r => r.category === cat); %>
+      <div class="hv-ref-group">
+        <h3><%= catLabel %></h3>
+        <% if (!items.length) { %>
+          <p class="house-meta">No reference photos yet.</p>
+        <% } else { %>
+          <div class="hv-ref-list">
+            <% for (const r of items) { %>
+              <figure class="hv-ref-item" data-stance="<%= r.stance %>">
+                <img src="<%= base %>/filter/refs/<%= encodeURIComponent(r.id) %>/image" alt="<%= r.label || catLabel %>" loading="lazy">
+                <figcaption>
+                  <span class="house-status" data-status="<%= r.stance === 'like' ? 'approved' : 'declined' %>"><%= r.stance === 'like' ? 'Like' : 'Avoid' %></span>
+                  <% if (r.label) { %><span class="hv-ref-label"><%= r.label %></span><% } %>
+                  <form method="post" action="<%= base %>/filter/refs/<%= encodeURIComponent(r.id) %>/delete">
+                    <button class="btn text small" type="submit" aria-label="Remove reference <%= r.label || catLabel %>">Remove</button>
+                  </form>
+                </figcaption>
+              </figure>
+            <% } %>
+          </div>
+        <% } %>
+      </div>
+    <% } %>
+  </div>
+
+  <form class="house-filters hv-studio-form" method="post" action="<%= base %>/filter/refs" enctype="multipart/form-data">
+    <label>Category
+      <select class="input" name="category" required>
+        <% for (const [cat, catLabel] of Object.entries(visualCategories)) { %>
+          <option value="<%= cat %>"><%= catLabel %></option>
+        <% } %>
+      </select>
+    </label>
+    <label>Preference
+      <select class="input" name="stance" required>
+        <option value="like">Like (match this)</option>
+        <option value="avoid">Avoid (penalise this)</option>
+      </select>
+    </label>
+    <label>Short note (optional)
+      <input type="text" class="input" name="label" maxlength="120" placeholder="e.g. bright shaker kitchen">
+    </label>
+    <label>Photo (JPEG, PNG, WebP)
+      <input type="file" class="input" name="photo" accept="image/jpeg,image/png,image/webp" required>
+    </label>
+    <button class="btn primary" type="submit">Add reference photo</button>
+  </form>
+</section>
+
+<section class="house-section hv-studio" id="custom-queries" aria-labelledby="hv-queries-heading">
+  <header class="house-section-head">
+    <div>
+      <h2 id="hv-queries-heading">Ask the photos</h2>
+      <p class="house-meta">Add any custom visual yes/no check (e.g. “Is there a wood-burning stove or open fireplace?” or “Is there a sunroom or conservatory?”). Active portfolio estimate for all photos: <%= queryEstimate.properties %> properties, ~<%= queryEstimate.photos %> photos (~$<%= queryEstimate.estCostUsd.toFixed(3) %>).</p>
+    </div>
+  </header>
+
+  <form class="hv-query-form" method="post" action="<%= base %>/filter/queries">
+    <label>Filter name
+      <input type="text" class="input" name="label" minlength="2" maxlength="80" required placeholder="e.g. Stove / fireplace">
+    </label>
+    <label class="hv-query-wide">Yes / no question for Jev
+      <input type="text" class="input" name="question" minlength="8" maxlength="240" required placeholder="Is there a wood-burning stove or open fireplace clearly visible?">
+    </label>
+    <label>Which photos to check
+      <select class="input" name="scene">
+        <% for (const [k, name] of Object.entries(visualScenes)) { %>
+          <option value="<%= k %>"><%= name %></option>
+        <% } %>
+      </select>
+    </label>
+    <label>Properties
+      <select class="input" name="scope">
+        <option value="active">Active &amp; sale agreed</option>
+        <option value="all">All properties with galleries</option>
+      </select>
+    </label>
+    <button class="btn primary" type="submit">Run photo question</button>
+  </form>
+
+  <% if (visualQueries.length) { %>
+    <ul class="hv-query-list">
+      <% for (const q of visualQueries) {
+           const qc = q.counts || { total: 0, done: 0, matched: 0, pending: 0, waiting: 0, failed: 0 };
+           const qPct = qc.total > 0 ? Math.round((qc.done / qc.total) * 100) : 0; %>
+        <li class="hv-query-row">
+          <div>
+            <strong><%= q.label %></strong>
+            <p class="house-meta"><%= q.question %> · <%= visualScenes[q.scene] || q.scene %></p>
+            <div class="hv-query-prog">
+              <div class="hv-progress-bar hv-progress-sm"><span style="width: <%= qPct %>%"></span></div>
+              <span class="house-meta"><%= qc.done %> of <%= qc.total %> checked · <strong><%= qc.matched %> matched</strong><% if (qc.failed) { %> · <%= qc.failed %> failed<% } %></span>
+            </div>
+          </div>
+          <div class="house-actions">
+            <% if (qc.matched > 0) { %>
+              <a class="btn small" href="<%= base %>/filter?customQuery=<%= encodeURIComponent(q.id) %>">Filter matches (<%= qc.matched %>)</a>
+            <% } %>
+            <form method="post" action="<%= base %>/filter/queries/<%= encodeURIComponent(q.id) %>/delete">
+              <button class="btn text small" type="submit">Delete</button>
+            </form>
+          </div>
+        </li>
+      <% } %>
+    </ul>
+  <% } %>
+</section>

@@ -55,6 +55,13 @@ router.post('/api/subscription-agent/worker/complete', requireWorkerAuth, worker
       meta: req.body?.meta || null,
     });
     if (!result.ok) return res.status(result.status || 400).json(result);
+    if (result.result?.feature === 'crm_house_visual') {
+      try {
+        require('../lib/crm/house/visual').onJobCompleted(req.body?.job_id);
+      } catch (e) {
+        console.error('[house-visual] advance failed:', e.message);
+      }
+    }
     res.json(result);
   } catch (err) { res.status(500).json({ error: err.message }); }
 });

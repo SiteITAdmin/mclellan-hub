@@ -1,0 +1,41 @@
+{
+  "kitchen_quality": {
+    "type": "choice",
+    "instructions": "Judge strictly from what is visible in `photo`. What is the condition and style of the fitted kitchen cabinetry, worktops, and finish?",
+    "criteria": {
+      "modern_ready": "Contemporary or recently renovated fitted kitchen in clean, move-in condition.",
+      "usable_dated": "Functional and clean kitchen, but visually older style (older laminate doors, dated tiles, or worn worktops) that could be kept for now.",
+      "needs_replacing": "Visibly dilapidated, damaged, stripped out, very old, or clearly needing full replacement.",
+      "not_kitchen": "No fitted kitchen cabinetry or cooking area is shown (for example a separate utility cupboard or dining-only angle).",
+      "unclear": "Cannot judge kitchen condition from this angle."
+    }
+  },
+  "dishwasher_space": {
+    "type": "choice",
+    "instructions": "Judge strictly from what is visible in `photo`. Is there a dishwasher or clear under-counter space to install a dishwasher near the sink/plumbing?",
+    "criteria": {
+      "dishwasher_visible": "A freestanding or integrated dishwasher front or clearly identifiable dishwasher appliance is visible.",
+      "space_likely": "Sufficient under-counter cupboard bay or plumbing gap beside the kitchen sink looks able to accommodate a standard dishwasher.",
+      "tight_or_none": "Very cramped kitchenette with no realistic room beside the sink for a dishwasher.",
+      "unclear": "Sink or lower cabinetry is not clearly visible in `photo`."
+    }
+  },
+  "utility_room": {
+    "type": "noul",
+    "instructions": "Judge strictly from what is visible in `photo`. Does `photo` show a separate utility room, dedicated laundry room, or enclosed utility alcove with laundry/storage appliances?"
+  },
+  "kitchen_island_or_dining": {
+    "type": "noul",
+    "instructions": "Judge strictly from what is visible in `photo`. Does `photo` show a kitchen island, breakfast bar with seating, or clear room inside the kitchen for a proper dining table?"
+  },
+  "kitchen_light": {
+    "type": "choice",
+    "instructions": "Judge strictly from what is visible in `photo`. How bright with natural daylight does the kitchen or utility space appear?",
+    "criteria": {
+      "bright": "Good natural daylight from large windows, patio doors, or skylights.",
+      "moderate": "Normal indoor brightness with modest window light.",
+      "dim": "Dark, enclosed, or reliant mainly on artificial lighting.",
+      "unclear": "Cannot judge brightness."
+    }
+  }
+}

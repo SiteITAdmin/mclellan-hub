@@ -143,11 +143,26 @@ async function processJob(job) {
 
   if (p.task === 'daft_photo') {
     const images = Array.isArray(p.images) ? p.images : [];
-    const thumb = await daft.fetchMainThumbnail(images);
     const { imageMime } = require('../lib/subscription-agent');
-    const out = thumb
-      ? { ok: true, mime: imageMime(thumb.buf) || 'image/jpeg', data: thumb.buf.toString('base64'), sourceUrl: thumb.sourceUrl }
-      : { ok: false };
+    let out = { ok: false };
+    if (p.preferFull && images[0]) {
+      for (const candidate of [images[0].url, images[0].thumb].filter((v, i, a) => v && a.indexOf(v) === i)) {
+        if (!/^https:\/\/media\.daft\.ie\//i.test(candidate)) continue;
+        try {
+          const raw = await daft.fetchImageBuffer(candidate, { maxBytes: 4_000_000 });
+          const resized = await require('../lib/crm/house/jev/visual').ensureJevDimensions(raw, 640, 84);
+          out = { ok: true, mime: resized.mime, data: resized.buf.toString('base64'), sourceUrl: candidate };
+          break;
+        } catch {
+          // Try next variant.
+        }
+      }
+    } else {
+      const thumb = await daft.fetchMainThumbnail(images);
+      if (thumb) {
+        out = { ok: true, mime: imageMime(thumb.buf) || 'image/jpeg', data: thumb.buf.toString('base64'), sourceUrl: thumb.sourceUrl };
+      }
+    }
     await api('/api/subscription-agent/worker/complete', {
       job_id: job.id,
       claim_token: job.claim_token,
@@ -155,6 +170,23 @@ async function processJob(job) {
       meta: { runner: 'daft-worker', model: 'http', ok: out.ok },
     });
     console.log(`[subscription-agent-worker] completed ${job.feature} ${job.id} (daft_photo: ${out.ok ? 'saved' : 'none'})`);
+    return;
+  }
+
+  if (p.task === 'daft_visual') {
+    const res = await require('../lib/crm/house/jev/visual').runTask(p);
+    await api('/api/subscription-agent/worker/complete', {
+      job_id: job.id,
+      claim_token: job.claim_token,
+      output: JSON.stringify(res),
+      meta: {
+        runner: 'jev-worker',
+        model: res.stats?.model || 'jev-1.16.0',
+        tokens: res.stats?.tokens || 0,
+        cached: res.stats?.cached || 0,
+      },
+    });
+    console.log(`[subscription-agent-worker] completed ${job.feature} ${job.id} (daft_visual:${p.subtask || 'property'}${p.mode ? `/${p.mode}` : ''} tokens=${res.stats?.tokens || 0} cached=${res.stats?.cached || 0})`);
     return;
   }
 
@@ -231,7 +263,7 @@ async function tick() {
     ...(FAILOVER_AFTER_SEC ? { only_when_primary_silent_sec: FAILOVER_AFTER_SEC, primary_prefix: PRIMARY_PREFIX } : {}),
     available: availableRunners(),
     health: runnerHealth(),
-    capabilities: ['daft', 'eircode', 'daft_archive'],
+    capabilities: ['daft', 'eircode', 'daft_archive', 'daft_visual'],
   });
   const jobs = claimed.jobs || [];
   if (claimed.quality) {

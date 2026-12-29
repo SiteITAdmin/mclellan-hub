@@ -1,0 +1,24 @@
+{
+  "walk_in_shower": {
+    "type": "noul",
+    "instructions": "Judge strictly from what is visible in `photo`. Is there a dedicated walk-in shower, wet-room shower, or separate enclosed glass shower cubicle (NOT merely a shower head over a bathtub)?"
+  },
+  "bathroom_quality": {
+    "type": "choice",
+    "instructions": "Judge strictly from what is visible in `photo`. What is the visible condition and modernity of the bathroom, shower room, or cloakroom fixtures and tiling?",
+    "criteria": {
+      "modern_ready": "Fresh, contemporary tiling, vanity, and clean modern sanitaryware in turnkey condition.",
+      "usable_dated": "Clean and serviceable, but older tiles, suite colour, or dated fittings.",
+      "needs_replacing": "Worn, cracked, stained, damaged, or heavily dated fixtures needing full replacement.",
+      "unclear": "Too little of the room is visible to judge quality."
+    }
+  },
+  "bath_present": {
+    "type": "noul",
+    "instructions": "Judge strictly from what is visible in `photo`. Is a full-size bathtub clearly visible?"
+  },
+  "washroom_window": {
+    "type": "noul",
+    "instructions": "Judge strictly from what is visible in `photo`. Is an exterior window visibly present in the washroom providing natural light or ventilation?"
+  }
+}

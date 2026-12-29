@@ -15,16 +15,19 @@ const listing = require('../lib/crm/house/listing');
 const commute = require('../lib/crm/house/commute');
 const broadband = require('../lib/crm/house/broadband');
 const tracker = require('../lib/crm/house/tracker');
+const visual = require('../lib/crm/house/visual');
 const { counties } = require('../lib/crm/house/sales-register');
 
 const router = express.Router();
 const writeLimiter = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 300, keyPrefix: 'house-write' });
 const photoUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 2_400_000, files: 12 } });
+const refUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5_000_000, files: 1 } });
 
 const BASE = '/house';
 const tabs = [
   ['summary', BASE, 'Overview'],
   ['properties', `${BASE}/properties`, 'Properties'],
+  ['visual', `${BASE}/filter`, 'Advanced filter'],
   ['history', `${BASE}/history`, 'Area history'],
   ['viewings', `${BASE}/viewings-offers`, 'Viewings & offers'],
   ['purchase', `${BASE}/purchase`, 'Purchase plan'],
@@ -266,6 +269,18 @@ router.get(`${BASE}/properties/:id/photo`, requireDouglasAuth, (req, res) => {
   res.send(photo.data);
 });
 
+router.get(`${BASE}/filter/refs/:id/image`, requireDouglasAuth, (req, res) => {
+  const ref = visual.getRef(req.params.id);
+  if (!ref || !ref.data) return res.status(404).send('Reference image not found');
+  const etag = `"house-ref-${ref.id}-${ref.sha256 || ref.created_at}"`;
+  if (req.headers['if-none-match'] === etag) return res.status(304).end();
+  res.set('Content-Type', ref.mime || 'image/jpeg');
+  res.set('X-Content-Type-Options', 'nosniff');
+  res.set('Cache-Control', 'private, max-age=86400');
+  res.set('ETag', etag);
+  res.send(ref.data);
+});
+
 router.use(BASE, requireDouglasAuth, (req, res, next) => {
   res.set('Cache-Control', 'no-store');
   consumeFlash(req, res);
@@ -299,9 +314,45 @@ router.get(`${BASE}/streetview`, async (req, res) => {
   res.redirect(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query)}`);
 });
 router.get(`${BASE}/properties`, (req, res) => show(res, 'properties', model('properties', req.query)));
+router.get(`${BASE}/filter`, (req, res) => {
+  visual.collectPending();
+  const data = model('visual');
+  const queries = visual.listQueries();
+  const filtered = visual.filterAndRank(data.properties, req.query, { basePath: `${BASE}/filter`, queries });
+  const visualStats = visual.summaryStats();
+  const refs = visual.listRefs();
+  const valuationsById = valuation.getMany(filtered.results.filter(r => r.property.has_valuation).map(r => r.property));
+  const propertyTypes = [...new Set(data.properties.map(p => p.listing_property_type).filter(Boolean))].sort();
+  show(res, 'visual', {
+    ...data,
+    valuationsById,
+    visualStats,
+    visualFilters: filtered.filters,
+    visualResults: filtered.results,
+    hiddenUnanalysed: filtered.hiddenUnanalysed,
+    activeChips: filtered.activeChips,
+    hasVisualFilter: filtered.hasVisualFilter,
+    showUnanalysedHref: filtered.showUnanalysedHref,
+    visualPresets: visual.PRESETS,
+    visualCategories: visual.CATEGORIES,
+    visualScenes: visual.QUERY_SCENES,
+    visualValueLabels: visual.VALUE_LABELS,
+    visualBerOrder: visual.BER_ORDER,
+    visualRefs: refs,
+    visualQueries: queries,
+    visualPropertyTypes: propertyTypes,
+    formatPhotoRef: visual.formatPhotoRef,
+    buildFilterUrl: visual.buildFilterUrl,
+    filterReturnTo: req.originalUrl && req.originalUrl.startsWith(`${BASE}/filter`) && !req.originalUrl.startsWith('//')
+      ? req.originalUrl
+      : `${BASE}/filter`,
+    queryEstimate: visual.estimateQueryScope('all_photos', 'active'),
+  });
+});
 router.get(`${BASE}/properties/new`, (req, res) => show(res, 'property-editor', { ...model('property-editor'), record: {} }));
 function showProperty(req, res, locals = {}) {
   tracker.collectPendingJobs();
+  visual.collectPending();
   const data = model('property');
   const property = data.propertiesById.get(req.params.id);
   if (!property) return res.status(404).send('Property not found');
@@ -312,6 +363,10 @@ function showProperty(req, res, locals = {}) {
     property,
     listingAnalysis,
     tracking,
+    visualProfile: visual.getForProperty(property.id),
+    visualCategories: visual.CATEGORIES,
+    visualValueLabels: visual.VALUE_LABELS,
+    formatPhotoRef: visual.formatPhotoRef,
     valuation: valuation.get(property, undefined, { listing: listingAnalysis }),
     manualComps: valuation.listComparables(property),
     counties,
@@ -511,6 +566,125 @@ propertyPost('comparables', {
 propertyPost('comparables/:compId/remove', { anchor: 'sold-price-estimate', errorKey: 'valuationError' }, (property, req) => {
   valuation.removeComparable(property, req.params.compId);
   return 'Daft sale removed.';
+});
+
+post('/filter/analyze-all', (req, res) => {
+  const includeRemoved = req.body.includeRemoved === '1';
+  const force = req.body.force === '1';
+  const queued = visual.queueAllMissing({ includeRemoved, force });
+  visual.advanceQueue();
+  flash(req, queued
+    ? `Queued ${queued} ${queued === 1 ? 'property' : 'properties'} for deep photo analysis. Results appear automatically as your home worker finishes each gallery.`
+    : 'All eligible properties are already analysed and up to date.');
+  res.redirect(`${BASE}/filter`);
+}, (req, res, message) => {
+  flash(req, message, 'bad');
+  res.redirect(`${BASE}/filter`);
+});
+
+post('/filter/pause', (req, res) => {
+  const paused = req.body.paused === '1';
+  visual.setPaused(paused);
+  if (!paused) visual.advanceQueue();
+  flash(req, paused ? 'Background photo analysis paused.' : 'Background photo analysis resumed.');
+  res.redirect(`${BASE}/filter`);
+}, (req, res, message) => {
+  flash(req, message, 'bad');
+  res.redirect(`${BASE}/filter`);
+});
+
+router.post(`${BASE}/filter/refs`, requireSameOrigin, writeLimiter, (req, res, next) => {
+  refUpload.single('photo')(req, res, err => {
+    if (!err) return next();
+    flash(req, err.code === 'LIMIT_FILE_SIZE' ? 'Reference photo must be under 5 MB.' : 'Choose a valid JPEG, PNG or WebP image.', 'bad');
+    res.redirect(`${BASE}/filter#taste-studio`);
+  });
+}, async (req, res) => {
+  try {
+    if (!req.file?.buffer) throw new Error('Choose a reference photo to upload.');
+    await visual.addRef({
+      category: String(req.body.category || ''),
+      stance: String(req.body.stance || ''),
+      label: String(req.body.label || ''),
+      buffer: req.file.buffer,
+    });
+    visual.advanceQueue();
+    flash(req, 'Reference photo saved. Properties will be scored against your updated taste references automatically.');
+  } catch (err) {
+    flash(req, err.message, 'bad');
+  }
+  res.redirect(`${BASE}/filter#taste-studio`);
+});
+
+post('/filter/refs/from-property', async (req, res) => {
+  const propId = String(req.body.property_id || '');
+  const prop = house.getProperty(propId);
+  if (!prop) throw new Error('Property not found.');
+  await visual.addRefFromProperty(prop.id, req.body.photo_no, {
+    category: String(req.body.category || ''),
+    stance: String(req.body.stance || ''),
+    label: String(req.body.label || ''),
+  });
+  visual.advanceQueue();
+  flash(req, `Pinned photo ${req.body.photo_no} as a taste reference.`);
+  res.redirect(`${propertyUrl(prop.id)}#visual-analysis`);
+}, (req, res, message) => {
+  const propId = typeof req.body?.property_id === 'string' && house.getProperty(req.body.property_id) ? req.body.property_id : '';
+  flash(req, message, 'bad');
+  res.redirect(propId ? `${propertyUrl(propId)}#visual-analysis` : `${BASE}/filter#taste-studio`);
+});
+
+post('/filter/refs/:refId/delete', (req, res) => {
+  if (!visual.deleteRef(req.params.refId)) throw new Error('Reference photo not found.');
+  visual.advanceQueue();
+  flash(req, 'Reference photo removed.');
+  res.redirect(`${BASE}/filter#taste-studio`);
+}, (req, res, message) => {
+  flash(req, message, 'bad');
+  res.redirect(`${BASE}/filter#taste-studio`);
+});
+
+post('/filter/queries', (req, res) => {
+  const q = visual.createQuery({
+    label: req.body.label,
+    question: req.body.question,
+    scene: req.body.scene,
+    scope: req.body.scope,
+  });
+  flash(req, `Added “${q.label}” — queued ${q.seeded} ${q.seeded === 1 ? 'property' : 'properties'} for screening.`);
+  res.redirect(`${BASE}/filter#custom-queries`);
+}, (req, res, message) => {
+  flash(req, message, 'bad');
+  res.redirect(`${BASE}/filter#custom-queries`);
+});
+
+post('/filter/queries/:queryId/delete', (req, res) => {
+  if (!visual.deleteQuery(req.params.queryId)) throw new Error('Saved photo question not found.');
+  flash(req, 'Saved photo question deleted.');
+  res.redirect(`${BASE}/filter#custom-queries`);
+}, (req, res, message) => {
+  flash(req, message, 'bad');
+  res.redirect(`${BASE}/filter#custom-queries`);
+});
+
+post('/properties/:id/visual', (req, res) => {
+  const property = house.getProperty(req.params.id);
+  if (!property) return res.status(404).send('Property not found');
+  const force = req.body.force !== '0';
+  const r = visual.queueProperty(property.id, { interactive: true, force });
+  flash(req, r.status === 'no_photos'
+    ? 'No saved Daft gallery photos are available for this property yet.'
+    : 'Queued deep photo analysis on your home worker — results appear automatically.');
+  const ret = typeof req.body.return_to === 'string' && req.body.return_to.startsWith(`${BASE}/filter`) && !req.body.return_to.startsWith('//')
+    ? req.body.return_to
+    : `${propertyUrl(property.id)}#visual-analysis`;
+  res.redirect(ret);
+}, (req, res, message) => {
+  const ret = typeof req.body?.return_to === 'string' && req.body.return_to.startsWith(`${BASE}/filter`) && !req.body.return_to.startsWith('//')
+    ? req.body.return_to
+    : (house.getProperty(req.params.id) ? `${propertyUrl(req.params.id)}#visual-analysis` : `${BASE}/filter`);
+  flash(req, message, 'bad');
+  res.redirect(ret);
 });
 
 propertyPost('inspect', { anchor: 'listing-analysis', errorKey: 'listingError' }, async (property, req) => {

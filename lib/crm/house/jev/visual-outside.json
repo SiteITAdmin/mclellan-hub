@@ -1,0 +1,63 @@
+{
+  "outside_view": {
+    "type": "choice",
+    "instructions": "Judge strictly from what is visible in `photo`. Which outdoor or exterior view best describes the main subject of `photo`?",
+    "criteria": {
+      "rear_garden": "Private back garden, rear lawn, rear patio, or enclosed yard behind the property.",
+      "front_exterior": "Front facade, front garden, street view, or front driveway.",
+      "side_passage": "Narrow side passage or side gate along the side of the house.",
+      "balcony_terrace": "Apartment balcony, roof terrace, or private raised deck.",
+      "communal_or_area": "Shared communal grounds, estate green, road, nearby park, or aerial/neighbourhood view.",
+      "unclear": "Cannot tell which part of the exterior is shown."
+    }
+  },
+  "garden_privacy": {
+    "type": "choice",
+    "instructions": "Judge strictly from what is visible in `photo`. If a rear garden, patio, or private balcony is shown, how overlooked does it appear by neighbouring upper windows, balconies, or nearby buildings?",
+    "criteria": {
+      "private": "Strong screening from mature hedges, trees, high walls, or open outlook with no obvious close neighbouring windows staring straight in.",
+      "partially_overlooked": "Some nearby houses, fences, or distant upper windows visible, giving moderate privacy.",
+      "heavily_overlooked": "Closely overlooked by neighbouring rear windows, side gables, taller blocks, or a public road immediately next to the seating area.",
+      "not_applicable": "Not a private rear garden, patio, or balcony view (for example a front street photo or communal green)."
+    }
+  },
+  "garden_size": {
+    "type": "choice",
+    "instructions": "Judge strictly from what is visible in `photo`. If a private rear garden or patio is shown, how large is the usable private outdoor space?",
+    "criteria": {
+      "generous": "Large lawn or wide deep garden with clear room for seating, planting, and play or an extension.",
+      "modest": "Typical suburban garden or mid-sized patio with room for a table and small lawn or beds.",
+      "compact_courtyard": "Small paved yard, narrow strip, or compact balcony only.",
+      "not_applicable": "No private rear garden or balcony shown in `photo`."
+    }
+  },
+  "side_entrance": {
+    "type": "noul",
+    "instructions": "Judge strictly from what is visible in `photo`. Is an accessible external side gate or open side passage visible running beside the house?"
+  },
+  "off_street_parking": {
+    "type": "choice",
+    "instructions": "Judge strictly from what is visible in `photo`. What off-street parking belonging to the property is visibly shown?",
+    "criteria": {
+      "driveway_multi": "Private front or side driveway/paved apron clearly wide or long enough for two or more cars.",
+      "driveway_single": "Private driveway or parking bay suitable for one car.",
+      "garage_or_carport": "Private enclosed garage, carport, or designated covered bay.",
+      "none_visible": "Only on-street parking, pedestrian footpath, or no parking visible in a front/street view.",
+      "not_applicable": "Not a front exterior, driveway, or parking view."
+    }
+  },
+  "garden_shed_or_outbuilding": {
+    "type": "noul",
+    "instructions": "Judge strictly from what is visible in `photo`. Is a garden shed, block-built outbuilding, garden room, or detached workshop clearly visible?"
+  },
+  "exterior_condition": {
+    "type": "choice",
+    "instructions": "Judge strictly from what is visible in `photo`. How well maintained do the visible exterior walls, roof, boundaries, paving, or garden appear?",
+    "criteria": {
+      "well_kept": "Tidy, freshly painted or clean brickwork, neat paving/planting, well-maintained boundaries.",
+      "average": "Reasonable everyday condition with minor weathering or light upkeep needed.",
+      "tired_or_overgrown": "Visibly stained render, peeling paint, damaged fencing/roof cues, moss, weeds, or overgrown garden.",
+      "unclear": "Cannot assess condition from this image."
+    }
+  }
+}

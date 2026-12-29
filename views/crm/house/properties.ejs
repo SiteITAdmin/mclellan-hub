@@ -27,20 +27,19 @@
         hiddenNoBroadband ? `${hiddenNoBroadband} hidden without broadband check` : '',
       ].filter(Boolean).join(' · ') %></span>
     </div>
-    <% if (missingCommuteCount > 0 || missingBroadbandCount > 0) { %>
-      <div class="house-actions">
-        <% if (missingCommuteCount > 0) { %>
-          <form method="post" action="<%= base %>/properties/commutes">
-            <button class="btn small" type="submit">Calculate Beacon commutes (<%= missingCommuteCount %>)</button>
-          </form>
-        <% } %>
-        <% if (missingBroadbandCount > 0) { %>
-          <form method="post" action="<%= base %>/properties/broadband">
-            <button class="btn small" type="submit">Check broadband (<%= missingBroadbandCount %>)</button>
-          </form>
-        <% } %>
-      </div>
-    <% } %>
+    <div class="house-actions">
+      <a class="btn small" href="<%= base %>/filter">Advanced photo filter</a>
+      <% if (missingCommuteCount > 0) { %>
+        <form method="post" action="<%= base %>/properties/commutes">
+          <button class="btn small" type="submit">Calculate Beacon commutes (<%= missingCommuteCount %>)</button>
+        </form>
+      <% } %>
+      <% if (missingBroadbandCount > 0) { %>
+        <form method="post" action="<%= base %>/properties/broadband">
+          <button class="btn small" type="submit">Check broadband (<%= missingBroadbandCount %>)</button>
+        </form>
+      <% } %>
+    </div>
   </header>
   <form class="house-filters" method="get" action="<%= base %>/properties" role="search" aria-label="Filter properties">
     <label>Search <input type="search" class="input" name="q" value="<%= search %>" placeholder="Address or area"></label>

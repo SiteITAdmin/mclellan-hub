@@ -128,6 +128,16 @@ Douglas approved TypeSafe Jev 1.16 for:
    at `/crm/:space/quality` (pauseable per space). When the queue is quiet,
    `runAtomiseTick` queues a second-opinion `jev_review` job routed through
    `lib/model-routes.js` (`Quality checks` on `/models`).
+3. Deep visual property analysis, personalised taste matching (`images` as
+   criteria), and custom "Ask the photos" visual screening via
+   `lib/crm/house/visual.js` and `lib/crm/house/jev/visual.js` (feature
+   `crm_house_visual`, worker capability `daft_visual`, tables
+   `house_visual_profiles`, `house_visual_refs`, `house_visual_queries`, and
+   `house_visual_query_results`). Dedicated workbench UI at `/house/filter`
+   (`Advanced filter` tab) and per-property breakdown on `/house/properties/:id`.
+   Reference photo uploads are normalised to JPEG `280..640px` (`<= 180 KB`) and
+   scrubbed from completed job payloads. Only public Daft galleries are screened;
+   private viewing uploads never go to Jev.
 
 The shared client `lib/crm/jev/client.js` keeps its key only on the home worker
 at `~/.config/mclellan-hub/house/typesafe.key` (mode 0600). Its private

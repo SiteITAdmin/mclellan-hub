@@ -1,0 +1,57 @@
+{
+  "room_kind": {
+    "type": "choice",
+    "instructions": "Judge strictly from what is visible in `photo`. Which interior space is mainly shown?",
+    "criteria": {
+      "living_area": "Sitting room, living room, lounge, dining room, or open-plan reception room.",
+      "bedroom": "Bedroom with bed or clearly sized as a main/spare bedroom.",
+      "home_office": "Dedicated home office, study, or room staged with a desk and monitor/chair.",
+      "attic_or_extra": "Converted attic room, sunroom, conservatory, or bonus room.",
+      "hall_stairs": "Entrance hallway, landing, staircase, or small porch.",
+      "unclear": "Cannot tell which room type is shown."
+    }
+  },
+  "usable_home_office": {
+    "type": "noul",
+    "instructions": "Judge strictly from what is visible in `photo`. Does `photo` show a dedicated home office/study OR a bright enclosed spare room that could genuinely work as a quiet home office?"
+  },
+  "two_desk_space": {
+    "type": "noul",
+    "instructions": "Judge strictly from what is visible in `photo`. Does this room visibly have realistic wall and floor space to comfortably fit TWO full-size work desks (each around 120cm wide) without blocking doors or crowding a double bed?"
+  },
+  "refurbishment_level": {
+    "type": "choice",
+    "instructions": "Judge strictly from what is visible in `photo`. How much visible interior updating or refurbishment does this room appear to need?",
+    "criteria": {
+      "turnkey": "Modern, crisp, freshly finished floors, walls, doors, and lighting ready to live in immediately.",
+      "cosmetic_refresh": "Structurally neat and liveable, mainly paint, carpets, curtains, or minor style updates.",
+      "moderate_updating": "Dated surfaces, older joinery/skirting, ageing flooring, or visible wear suggesting moderate renovation.",
+      "extensive_refurb": "Poor condition, stripped back, damaged plaster, heavy damp/staining, or very old interior needing full refurbishment.",
+      "unclear": "Cannot judge interior finish from this shot."
+    }
+  },
+  "natural_light": {
+    "type": "choice",
+    "instructions": "Judge strictly from what is visible in `photo`. How bright with natural daylight does this room appear?",
+    "criteria": {
+      "bright": "Abundant daylight from generous windows or glazed doors.",
+      "moderate": "Normal comfortable daylight.",
+      "dim": "Low daylight, small windows, shadows, or mostly artificial light.",
+      "unclear": "Cannot judge natural light."
+    }
+  },
+  "window_glazing": {
+    "type": "choice",
+    "instructions": "Judge strictly from what is visible in `photo`. If an exterior window is clearly visible, what glazing/frame age does it appear to have?",
+    "criteria": {
+      "modern_glazing": "Modern uPVC, aluminium, or crisp double/triple-glazed frames with clean seals.",
+      "older_glazing": "Serviceable older timber or early uPVC double glazing.",
+      "dated_single": "Very old thin timber/metal frames, condensation cues, or worn seals suggesting single glazing.",
+      "no_window": "No exterior window is clearly visible in `photo`."
+    }
+  },
+  "open_plan_living": {
+    "type": "noul",
+    "instructions": "Judge strictly from what is visible in `photo`. Does `photo` show a spacious, connected open-plan living/dining or living/kitchen reception area?"
+  }
+}
