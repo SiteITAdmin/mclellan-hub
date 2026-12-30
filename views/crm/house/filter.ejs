@@ -457,7 +457,7 @@
                   </div>
                   <div>
                     <dt>Garden &amp; parking</dt>
-                    <dd><%= [traitLine(prof.outside?.garden_privacy, ''), traitLine(prof.outside?.parking, ''), prof.outside?.side_entrance?.present ? `Side entrance (${formatPhotoRef(prof.outside.side_entrance.photos)})` : ''].filter(Boolean).join(' · ') || 'Not pictured' %></dd>
+                    <dd><%= [traitLine(prof.outside?.garden_privacy, ''), traitLine(prof.outside?.parking, ''), prof.outside?.side_entrance?.present ? `Side entrance (${formatPhotoRef(prof.outside.side_entrance.photos)})` : '', prof.outside?.shed?.present ? `Shed (${formatPhotoRef(prof.outside.shed.photos)})` : ''].filter(Boolean).join(' · ') || 'Not pictured' %></dd>
                   </div>
                   <div>
                     <dt>Office &amp; refurb</dt>
@@ -495,9 +495,25 @@
   <header class="house-section-head">
     <div>
       <h2 id="hv-taste-heading">Personalised taste references</h2>
-      <p class="house-meta">Upload examples of rooms you like or want to avoid (up to 3 likes and 2 avoids per category). Updating references re-scores existing galleries without re-running built-in room checks.</p>
+      <p class="house-meta">Upload examples of rooms you like or want to avoid (up to 3 likes and 2 avoids per category). Changes wait until you click <strong>Score properties with these references</strong>, so you can edit several examples without burning extra calls.</p>
     </div>
   </header>
+
+  <% if (s.refsUnapplied) { %>
+    <div class="house-gap-box" role="status" style="margin-bottom:14px">
+      <% if (visualRefs.length > 0) { %>
+        <p>You have unapplied taste-reference changes. Estimated scoring run: <%= s.refsEstimate.properties %> properties, ~<%= s.refsEstimate.photos %> photo checks (~$<%= s.refsEstimate.estCostUsd.toFixed(3) %>).</p>
+        <form method="post" action="<%= base %>/filter/refs/apply">
+          <button class="btn primary small" type="submit">Score properties with these references</button>
+        </form>
+      <% } else { %>
+        <p>All reference photos were removed. Clear saved taste scores locally (no Jev calls).</p>
+        <form method="post" action="<%= base %>/filter/refs/apply">
+          <button class="btn primary small" type="submit">Clear taste scores</button>
+        </form>
+      <% } %>
+    </div>
+  <% } %>
 
   <div class="hv-ref-groups">
     <% for (const [cat, catLabel] of Object.entries(visualCategories)) {

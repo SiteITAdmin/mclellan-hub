@@ -255,3 +255,140 @@ test('worker and CRM HTTP routes enforce auth, guard malformed payloads, and pre
     else process.env.SUBSCRIPTION_AGENT_WORKER_SECRET = prevSecret;
   }
 });
+
+test('clean regex, enriched packets, incoming requests, confidence thresholds, briefing rules, clear verdicts, multi-room photos, logger and budget sync', async () => {
+  // Phone-number redaction must keep trailing punctuation and spaces.
+  assert.equal(quality.clean('(Test SUID: 123456789012) and'), '(Test SUID: [number]) and');
+
+  // Email participants + excerpt; chat speaker excerpt + chat_with.
+  const em = mail({
+    title: 'Questionnaire review',
+    text: 'Hello Arnaud,\n\nWe checked the draft form for the study.\n\n' + quote + '\n\nThanks,\nPat',
+  });
+  crm().prepare("INSERT INTO source_addresses(source_id,kind,value,role,name) VALUES (?,'email','pat@example.ie','from','Pat Byrne'),(?,'email','douglas@example.ie','to','Douglas')").run(em.id, em.id);
+  applyAtoms(em.id, [
+    { kind: 'promise', quote, statement: 'Pat asked Douglas to send the draft.',
+      promise: { direction: 'mine', who: 'Pat', action: 'Send the draft', certainty: 'unsure', is_request: false } },
+  ]);
+  const outEm = mail({
+    direction: 'out', title: 'Re: Questionnaire review',
+    text: 'I will send the final form tomorrow.',
+  });
+  applyAtoms(outEm.id, [
+    { kind: 'promise', confidence: 'high', quote: 'I will send the final form tomorrow.', statement: 'Douglas committed to send the form.',
+      promise: { direction: 'mine', who: 'Pat', action: 'Send the final form', certainty: 'clear', is_request: false } },
+  ]);
+  const chatQuote = 'Brought it. lol xx';
+  const ch = mail({
+    space: 'personal', kind: 'whatsapp', origin: 'whatsapp', direction: null, title: 'Tuzy',
+    text: '[Wed, 30 Dec, 12:04] Tuzy: Did you bring the kettle?\n[Wed, 30 Dec, 12:06] Douglas: ' + chatQuote,
+  });
+  applyAtoms(ch.id, [{ kind: 'fact', quote: chatQuote, statement: 'Douglas told Tuzy he brought the kettle.' }]);
+
+  const workInv = Array.from(quality.inventory('work', now()));
+  const incomingReq = workInv.find(r => r.kind === 'Promise' && r.state.claim.statement.includes('asked Douglas'));
+  const clearCommit = workInv.find(r => r.kind === 'Promise' && r.state.claim.statement.includes('committed'));
+  assert.equal(incomingReq.state.evidence.from, 'Pat Byrne');
+  assert.equal(incomingReq.state.evidence.to, 'Douglas');
+  assert.match(incomingReq.state.evidence.excerpt, /Hello Arnaud/);
+  assert.equal(incomingReq.state.claim.request, true);
+  assert.equal(incomingReq.state.claim.certainty, 'unsure');
+  assert.equal(clearCommit.state.claim.request, false);
+  assert.equal(clearCommit.state.claim.certainty, 'clear');
+
+  const persInv = Array.from(quality.inventory('personal', now()));
+  const chatRow = persInv.find(r => r.kind === 'Fact');
+  assert.equal(chatRow.state.evidence.chat_with, 'Tuzy');
+  assert.match(chatRow.state.evidence.excerpt, /Did you bring the kettle\?/);
+
+  // Support confidence thresholds + Briefing ignoring unsupported.
+  const ans = (value, confidence, extra = {}) => ({ model: MODEL, tokens: 120, answers: {
+    support: { value, confidence }, wrong_person: 0.05, wrong_date: 0.02, overstated: 0.05, ...extra,
+  } });
+  const claimRow = row => {
+    const q = quality.claim();
+    assert.ok(q);
+    return q;
+  };
+  // Complete email triage first, then the two promises and chat fact.
+  const q1 = claimRow();
+  assert.equal(quality.complete({ ...q1, result: { ...triage, budgetTokens: 11111, budgetLimit: 500000 } }), true);
+  assert.equal(db.setting('house_jev_budget_tokens'), '11111');
+  assert.equal(db.setting('house_jev_budget_limit'), '500000');
+
+  // Complete remaining work + personal checks with controlled confidence values.
+  let seen = [];
+  for (let i = 0; i < 3; i++) {
+    const q = quality.claim();
+    if (!q) break;
+    seen.push(q);
+    if (q.id === incomingReq.id) quality.complete({ ...q, result: ans('unsupported', 0.55) });
+    else if (q.id === clearCommit.id) quality.complete({ ...q, result: ans('contradicted', 0.65) });
+    else quality.complete({ ...q, result: ans('unsupported', 0.85) });
+  }
+  const repWorkAfterLow = quality.report('work');
+  assert.equal(repWorkAfterLow.review.filter(r => r.id === incomingReq.id || r.id === clearCommit.id).length, 0);
+  assert.equal(quality.report('personal').review.filter(r => r.id === chatRow.id).length, 1);
+
+  // Second opinion 'clear' removes item from review queue while keeping it in rows + rendering label.
+  crm().prepare("UPDATE jev_checks SET opinion = ? WHERE id = ?")
+    .run(JSON.stringify({ verdict: 'clear', explanation: 'Context confirms who brought it.' }), chatRow.id);
+  const persRep = quality.report('personal');
+  assert.equal(persRep.review.length, 0);
+  assert.ok(persRep.rows.some(r => r.id === chatRow.id));
+  const persHtml = await require('ejs').renderFile(path.resolve('views/crm/quality.ejs'), {
+    space: 'personal', title: 'Test', page: 'quality', tab: 'all', pageNumber: 1,
+    flash: null, fmt: String, icon: require('../lib/crm/icons'), data: persRep,
+  });
+  assert.match(persHtml, /Cleared by second opinion/);
+  assert.match(persHtml, /Context sent to Jev/);
+
+  // Briefing ignores unsupported at 0.99, flags contradicted at 0.75.
+  crm().prepare("INSERT INTO briefings(id,day,trigger,status,items,created_at,finished_at) VALUES ('b2','2026-12-30','auto','done',?,unixepoch(),unixepoch())")
+    .run(JSON.stringify([
+      { headline: 'Item one', quote: 'Public quote one.', summary: 'Extra detail one.', url: 'https://example.ie/1' },
+      { headline: 'Item two', quote: 'Public quote two.', summary: 'Conflicts with quote.', url: 'https://example.ie/2' },
+    ]));
+  for (let i = 0; i < 2; i++) {
+    const q = quality.claim();
+    if (!q) break;
+    if (q.state.evidence.quote.includes('one')) quality.complete({ ...q, result: ans('unsupported', 0.99) });
+    else quality.complete({ ...q, result: ans('contradicted', 0.75) });
+  }
+  const briefingRows = quality.report('work').rows.filter(r => r.kind === 'Briefing');
+  assert.equal(briefingRows.find(r => r.state.evidence.quote.includes('one')).reason, '');
+  assert.match(briefingRows.find(r => r.state.evidence.quote.includes('two')).reason, /Conflicting evidence/);
+
+  // Multi-room photo (same photo number with both true and false) must not false-flag.
+  crm().prepare("INSERT INTO house_properties(id,title,updated_at) VALUES ('h-multi','Multi',unixepoch())").run();
+  crm().prepare("INSERT INTO house_listing_analysis(property_id,url,photo_status,photo_result_json) VALUES ('h-multi','test','done',?)")
+    .run(JSON.stringify({
+      gallery: { scanned: 1, total: 1, findings: [{ scene: 'washroom', number: 19, fixture: { value: 'bath', confidence: 0.99 } }] },
+      bathroom_evidence: [
+        { photo: 19, has_bath_or_shower: true, observation: 'Main bathroom' },
+        { photo: 19, has_bath_or_shower: false, observation: 'Separate WC through right doorway' },
+      ],
+    }));
+  assert.equal(Array.from(require('../lib/crm/jev/property').disagreements()).length, 0);
+
+  // Client logs HTTP and thrown errors without leaking key or state text.
+  const warnings = [];
+  const logger = { warn: msg => warnings.push(msg) };
+  fs.mkdirSync(path.join(dir, '.config/mclellan-hub/house'), { recursive: true });
+  fs.writeFileSync(path.join(dir, '.config/mclellan-hub/house/typesafe.key'), 'super-secret-key-xyz');
+  const errClient = openClient({
+    home: dir, logger,
+    fetcher: async () => ({ ok: false, status: 500 }),
+  });
+  await errClient.ask('triage', [], { message: 'private-state-text-abc' });
+  errClient.close();
+  const throwClient = openClient({
+    home: dir, logger,
+    fetcher: async () => { throw new Error('network boom'); },
+  });
+  await throwClient.ask('triage', [], { message: 'private-state-text-def' });
+  throwClient.close();
+  assert.ok(warnings.some(w => /HTTP 500/.test(w)));
+  assert.ok(warnings.some(w => /network boom/.test(w)));
+  assert.doesNotMatch(warnings.join('\n'), /super-secret-key-xyz|private-state-text/);
+});

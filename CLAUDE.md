@@ -119,11 +119,17 @@ Douglas approved TypeSafe Jev 1.16 for:
    and filters. The advert and the photo observations stay independent.
 2. Continuous quality checks and inbound email screening via `lib/crm/jev/`
    (`quality.js`, `email.js`, `property.js`, `questions.js`, `reviewer.js`,
-   `run.js`). The home worker checks new Work and Personal citations, public Work
-   briefing quotes, and new inbound emails (stripped of quoted history and common
-   identifiers; historical imports, held mail, uploads and attachments excluded).
-   Existing Daft gallery results are compared locally without sending property
-   records back to TypeSafe. Findings are advisory only and never mutate facts,
+   `run.js`). The home worker checks new Work and Personal citations (including
+   participants, a short PII-cleaned surrounding excerpt, and incoming-request
+   `certainty`/`request` context), public Work briefing quotes (flagging
+   contradictions, dates and overstatements rather than single-quote omissions),
+   and new inbound emails (stripped of quoted history and common identifiers;
+   historical imports, held mail, uploads and attachments excluded). Support flags
+   require confidence `>= 0.7` (`contradicted`) or `>= 0.8` (`unsupported`);
+   second-opinion `clear` verdicts leave the primary review queue while staying
+   visible in All. Existing Daft gallery results are compared locally without
+   sending property records back to TypeSafe (handling multi-room photos with
+   both true/false evidence). Findings are advisory only and never mutate facts,
    tasks or sources. Results and review decisions live in `jev_checks` and appear
    at `/crm/:space/quality` (pauseable per space). When the queue is quiet,
    `runAtomiseTick` queues a second-opinion `jev_review` job routed through
@@ -135,17 +141,24 @@ Douglas approved TypeSafe Jev 1.16 for:
    `house_visual_profiles`, `house_visual_refs`, `house_visual_queries`, and
    `house_visual_query_results`). Dedicated workbench UI at `/house/filter`
    (`Advanced filter` tab) and per-property breakdown on `/house/properties/:id`.
-   Reference photo uploads are normalised to JPEG `280..640px` (`<= 180 KB`) and
-   scrubbed from completed job payloads. Only public Daft galleries are screened;
-   private viewing uploads never go to Jev.
+   Home-office and two-desk screening exclude living rooms (two-desk requires
+   a home office or qualifying office room), `base_visual_score` is calibrated
+   to avoid ceiling saturation, and taste-reference edits wait for an explicit
+   **Score properties with these references** action (`house_visual_applied_refs_hash`)
+   before running batch scoring. Reference photo uploads are normalised to JPEG
+   `280..640px` (`<= 180 KB`) and scrubbed from completed job payloads. Only
+   public Daft galleries are screened; private viewing uploads never go to Jev.
 
 The shared client `lib/crm/jev/client.js` keeps its key only on the home worker
-at `~/.config/mclellan-hub/house/typesafe.key` (mode 0600). Its private
+at `~/.config/mclellan-hub/house/typesafe.key` (mode 0600) and logs HTTP or
+request errors without secrets or source text. Its private
 `~/.local/state/mclellan-hub/house/jev.db` stores typed answers for 180 days
 since last use, keyed by model, questions, source fields and image bytes (text
 checks do not persist source text). The shared budget counter persists across
 cache expiry and restarts, stopping at 100 million reserved or consumed input
-tokens (about $4.20 at the December standard rate). Preserve this database across
+tokens (about $4.20 at the December standard rate), and syncs to `crm.db`
+(`house_jev_budget_tokens` / `house_jev_budget_limit`) after gallery screening,
+quality checks and visual analysis. Preserve this database across
 upgrades. Missing credentials, incomplete coverage or exhausted funds appear on
 the property or quality page; the usual readers continue. Restart the dev-server
 fast worker when idle after updating the worker code.

@@ -608,8 +608,7 @@ router.post(`${BASE}/filter/refs`, requireSameOrigin, writeLimiter, (req, res, n
       label: String(req.body.label || ''),
       buffer: req.file.buffer,
     });
-    visual.advanceQueue();
-    flash(req, 'Reference photo saved. Properties will be scored against your updated taste references automatically.');
+    flash(req, 'Reference photo saved. Add or remove any more examples, then click “Score properties with these references” when ready.');
   } catch (err) {
     flash(req, err.message, 'bad');
   }
@@ -625,8 +624,7 @@ post('/filter/refs/from-property', async (req, res) => {
     stance: String(req.body.stance || ''),
     label: String(req.body.label || ''),
   });
-  visual.advanceQueue();
-  flash(req, `Pinned photo ${req.body.photo_no} as a taste reference.`);
+  flash(req, `Pinned photo ${req.body.photo_no} as a taste reference. Add or remove any more examples, then click “Score properties with these references” when ready.`);
   res.redirect(`${propertyUrl(prop.id)}#visual-analysis`);
 }, (req, res, message) => {
   const propId = typeof req.body?.property_id === 'string' && house.getProperty(req.body.property_id) ? req.body.property_id : '';
@@ -636,8 +634,20 @@ post('/filter/refs/from-property', async (req, res) => {
 
 post('/filter/refs/:refId/delete', (req, res) => {
   if (!visual.deleteRef(req.params.refId)) throw new Error('Reference photo not found.');
-  visual.advanceQueue();
-  flash(req, 'Reference photo removed.');
+  flash(req, 'Reference photo removed. Click “Score properties with these references” (or “Clear taste scores”) when ready.');
+  res.redirect(`${BASE}/filter#taste-studio`);
+}, (req, res, message) => {
+  flash(req, message, 'bad');
+  res.redirect(`${BASE}/filter#taste-studio`);
+});
+
+post('/filter/refs/apply', (_req, res) => {
+  const r = visual.applyRefs();
+  flash(_req, r.cleared
+    ? 'Cleared taste scores across saved properties.'
+    : r.queued
+      ? `Queued ${r.queued} ${r.queued === 1 ? 'property' : 'properties'} for taste scoring against your saved references.`
+      : 'All properties are already scored against your current references.');
   res.redirect(`${BASE}/filter#taste-studio`);
 }, (req, res, message) => {
   flash(req, message, 'bad');

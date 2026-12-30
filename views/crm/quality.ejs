@@ -45,6 +45,7 @@ const readerOnly = compared.filter(r=>r.mine && r.result.request < .7).length;
 <% for (const r of list.slice((current-1)*25,current*25)) {
   const email = r.type==='triage', claim = r.state.claim, ev = r.state.evidence;
   const label = r.rec?.decision ? (r.rec.decision==='confirmed' ? 'Issue confirmed' : 'Dismissed') :
+    r.opinion?.verdict==='clear' ? 'Cleared by second opinion' :
     r.reason || r.rec?.error || (email ? (r.result ? (r.status==='done' ? 'Compared' : 'Awaiting Hub reader') : 'Waiting') :
       r.result ? (r.result.support.value==='uncertain' ? 'Uncertain' : 'Supported by citation') : 'Waiting');
 %>
@@ -58,6 +59,7 @@ const readerOnly = compared.filter(r=>r.mine && r.result.request < .7).length;
     <p><%= claim.statement || claim.action %> <%= claim.due ? 'Due '+claim.due : '' %></p>
     <% if (claim.responsibility) { %><p><%= ({mine:'You owe',owed_to_me:'Owed to you by',other:'Other party'})[claim.responsibility] %> <%= claim.other_party %> · <%= claim.action %></p><% } %>
     <blockquote><%= ev.quote || 'No citation recorded' %></blockquote>
+    <% if (ev.excerpt) { %><details><summary>Context sent to Jev</summary><p class="source-text"><%= ev.excerpt %></p></details><% } %>
     <% if (r.target) { %><a href="<%= r.target %>">Open task</a><% } %>
   <% } %>
   <% if (r.opinion) { %><p><strong>Second opinion · <%= r.opinion.verdict %></strong> <%= r.opinion.explanation %></p>

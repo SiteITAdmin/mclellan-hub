@@ -321,8 +321,9 @@ test('visual module manages refs, queries, worker queue, scrubbing, chaining, an
 
   // Add completed visual profile for p2 (oil + extensive_refurb).
   db.prepare(`INSERT INTO house_visual_profiles (property_id, version, gallery_hash, refs_hash, status, profile_json, taste_json, stats_json, updated_at)
-    VALUES (?, 1, ?, ?, 'done', ?, ?, '{}', 200)`).run(
+    VALUES (?, ?, ?, ?, 'done', ?, ?, '{}', 200)`).run(
     p2.id,
+    visual.VERSION,
     visual.galleryHash([makeImg(3)]),
     visual.refsHash(),
     JSON.stringify({
@@ -408,4 +409,149 @@ test('visual module manages refs, queries, worker queue, scrubbing, chaining, an
   } finally {
     srv.close();
   }
+});
+
+test('visual shed chip, office room restrictions, score recalibration, and explicit taste-ref apply gating', async () => {
+  // 1. Living room must not satisfy usable_home_office or two_desk_space; bedroom without usable_home_office < 0.7 must not satisfy two_desk_space; turnkey downgrades when kitchen needs replacing.
+  const aggLivingAndWeakBed = jevVisual.aggregateVisualProfile([
+    {
+      number: 1, scene: 'other_inside',
+      traits: {
+        room_kind: { value: 'living_area', confidence: 0.92 },
+        usable_home_office: 0.95,
+        two_desk_space: 0.95,
+        refurbishment_level: { value: 'turnkey', confidence: 0.9 },
+        natural_light: { value: 'bright', confidence: 0.9 },
+        window_glazing: { value: 'modern_glazing', confidence: 0.9 },
+        open_plan_living: 0.85,
+      },
+    },
+    {
+      number: 2, scene: 'other_inside',
+      traits: {
+        room_kind: { value: 'bedroom', confidence: 0.9 },
+        usable_home_office: 0.4,
+        two_desk_space: 0.9,
+        refurbishment_level: { value: 'turnkey', confidence: 0.9 },
+        natural_light: { value: 'moderate', confidence: 0.85 },
+        window_glazing: { value: 'modern_glazing', confidence: 0.9 },
+        open_plan_living: 0.1,
+      },
+    },
+    {
+      number: 3, scene: 'kitchen_utility',
+      traits: {
+        kitchen_quality: { value: 'needs_replacing', confidence: 0.92 },
+        dishwasher_space: { value: 'space_likely', confidence: 0.8 },
+        utility_room: 0.1,
+        kitchen_island_or_dining: 0.1,
+        kitchen_light: { value: 'moderate', confidence: 0.8 },
+      },
+    },
+  ]);
+  assert.equal(aggLivingAndWeakBed.interior.usable_home_office.present, false);
+  assert.equal(aggLivingAndWeakBed.interior.two_desk_space, null);
+  assert.equal(aggLivingAndWeakBed.interior.refurbishment_level.value, 'moderate_updating');
+
+  const aggStrong = jevVisual.aggregateVisualProfile([
+    {
+      number: 1, scene: 'kitchen_utility',
+      traits: {
+        kitchen_quality: { value: 'modern_ready', confidence: 0.95 },
+        dishwasher_space: { value: 'dishwasher_visible', confidence: 0.95 },
+        utility_room: 0.1, kitchen_island_or_dining: 0.1,
+        kitchen_light: { value: 'bright', confidence: 0.95 },
+      },
+    },
+    {
+      number: 2, scene: 'washroom',
+      traits: {
+        walk_in_shower: 0.95, bathroom_quality: { value: 'modern_ready', confidence: 0.95 },
+        bath_present: 0.95, washroom_window: 0.95,
+      },
+    },
+    {
+      number: 3, scene: 'outside',
+      traits: {
+        outside_view: { value: 'rear_garden', confidence: 0.95 },
+        garden_privacy: { value: 'private', confidence: 0.95 },
+        garden_size: { value: 'generous', confidence: 0.95 },
+        side_entrance: 0.1,
+        off_street_parking: { value: 'driveway_multi', confidence: 0.95 },
+        garden_shed_or_outbuilding: 0.95,
+        exterior_condition: { value: 'well_kept', confidence: 0.95 },
+      },
+    },
+    {
+      number: 4, scene: 'other_inside',
+      traits: {
+        room_kind: { value: 'home_office', confidence: 0.95 },
+        usable_home_office: 0.95, two_desk_space: 0.95,
+        refurbishment_level: { value: 'turnkey', confidence: 0.95 },
+        natural_light: { value: 'bright', confidence: 0.95 },
+        window_glazing: { value: 'modern_glazing', confidence: 0.95 },
+        open_plan_living: 0.95,
+      },
+    },
+  ]);
+  assert.ok(aggStrong.summary_scores.base_visual_score < 95, `Expected < 95, got ${aggStrong.summary_scores.base_visual_score}`);
+  assert.equal(aggStrong.interior.two_desk_space.present, true);
+  assert.equal(aggStrong.outside.shed.present, true);
+
+  // 2. Shed chip renders from outside.shed and /house/filter card shows Shed (Photo ...).
+  crmDb._reset();
+  fs.rmSync(process.env.CRM_DB_PATH, { force: true });
+  hubDb._reset?.();
+  fs.rmSync(process.env.HUB_DB_PATH, { force: true });
+  const db = crmDb.crm();
+  const prop = house.saveProperty({ title: 'Shed Villa', address: '9 Garden Walk, Dublin 14', url: 'https://www.daft.ie/for-sale/shed/333333' });
+  listing.saveListingData(db, prop.id, prop.url, { images: [makeImg(1), makeImg(2), makeImg(3)] }, [], { kind: 'gas' }, 100);
+  db.prepare(`INSERT INTO house_visual_profiles (property_id, version, gallery_hash, refs_hash, status, profile_json, taste_json, stats_json, updated_at)
+    VALUES (?, ?, ?, '', 'done', ?, '{"overall_score":null,"categories":{}}', '{}', 200)`).run(
+    prop.id, visual.VERSION, visual.galleryHash([makeImg(1), makeImg(2), makeImg(3)]), JSON.stringify(aggStrong),
+  );
+  const filtered = visual.filterAndRank(house.dashboard().properties, {});
+  assert.ok(filtered.results[0].evidence.some(c => c.label === 'Shed / outbuilding' && c.photo === 'Photo 3'));
+
+  // 3. Explicit taste-reference apply gating.
+  const img = await makeJpeg(320, 240, '#ddeeff');
+  await visual.addRef({ category: 'kitchen', stance: 'like', label: 'Bright oak', buffer: img });
+  assert.equal(visual.summaryStats().refsUnapplied, true);
+  assert.equal(visual.advanceQueue({ jobs: subJobs, useWorker: true }), null, 'Adding a ref must not auto-queue taste_only jobs');
+  assert.equal(visual.summaryStats().stale, 0);
+
+  const app = express();
+  app.set('view engine', 'ejs');
+  app.set('views', path.join(__dirname, '..', 'views'));
+  app.use(express.urlencoded({ extended: false }));
+  app.use((req, _res, next) => { req.portfolioUser = 'douglas'; req.session = { adminUser: 'douglas' }; next(); });
+  app.use(require('../routes/house'));
+  const srv = app.listen(0, '127.0.0.1');
+  await once(srv, 'listening');
+  try {
+    const origin = `http://127.0.0.1:${srv.address().port}`;
+    const html = await (await fetch(`${origin}/house/filter`)).text();
+    assert.match(html, /Shed \(Photo 3\)/);
+    assert.match(html, /Score properties with these references/);
+  } finally {
+    srv.close();
+  }
+
+  const applied = visual.applyRefs({ jobs: subJobs, useWorker: false });
+  assert.equal(applied.applied, true);
+  assert.equal(applied.cleared, false);
+  assert.equal(applied.queued, 1);
+  assert.equal(visual.summaryStats().refsUnapplied, false);
+
+  // Removing all refs and applying clears taste_json locally without queueing worker jobs.
+  db.prepare(`UPDATE house_visual_profiles SET status='done', taste_json='{"overall_score":77,"categories":{}}', refs_hash=? WHERE property_id=?`)
+    .run(visual.refsHash(), prop.id);
+  for (const r of visual.listRefs()) visual.deleteRef(r.id);
+  assert.equal(visual.summaryStats().refsUnapplied, true);
+  const cleared = visual.applyRefs({ jobs: subJobs, useWorker: false });
+  assert.equal(cleared.cleared, true);
+  assert.equal(cleared.queued, 0);
+  const afterClear = visual.getForProperty(prop.id);
+  assert.equal(afterClear.taste.overall_score, null);
+  assert.equal(afterClear.refs_hash, '');
 });

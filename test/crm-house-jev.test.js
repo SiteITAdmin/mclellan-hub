@@ -78,6 +78,7 @@ test('full gallery feeds only selected attachments, matches rooms, remaps eviden
   const fake = await sharp({ create: { width: 360, height: 240, channels: 3, background: '#ffeeee' } }).webp().toBuffer();
   const createClient = () => ({
     stats: { calls: 0, cached: 0, tokens: 0, model: 'test' }, close() {},
+    budgetUsed: () => ({ tokens: 77777, limit: 100_000_000 }),
     async ask(type, photos, source) {
       this.stats.calls++;
       assert.equal(source.advertiser, 'Agent');
@@ -118,6 +119,9 @@ test('full gallery feeds only selected attachments, matches rooms, remaps eviden
   assert.equal(saved.photo_result.bathroom_evidence[0].photo, 26);
   assert.equal(saved.photo_result.heating_evidence[0].photo, 29);
   assert.equal(saved.photo_result.gallery.scanned, 30);
+  assert.equal(saved.photo_result.gallery.budget_tokens, 77777);
+  assert.equal(require('../lib/crm/db').setting('house_jev_budget_tokens'), '77777');
+  assert.equal(require('../lib/crm/db').setting('house_jev_budget_limit'), '100000000');
   const app = require('express')();
   app.set('view engine', 'ejs');
   app.set('views', path.join(__dirname, '..', 'views'));
