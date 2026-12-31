@@ -1341,4 +1341,37 @@ router.post('/crm/:space/note', spaceParam, requireSameOrigin, writeLimiter, (re
   }
 });
 
+router.get('/crm/work/boox', (req, res) => {
+  res.set('Cache-Control', 'private, no-store');
+  const pages = crm().prepare('SELECT id,date,page FROM boox_work_pages ORDER BY date DESC,page').all();
+  const current = pages.find(p => p.id === req.query.id) || pages[0];
+  const note = current && JSON.parse(crm().prepare('SELECT payload FROM boox_work_pages WHERE id=?').get(current.id).payload);
+  const sample = current && crm().prepare('SELECT correction,revision FROM boox_work_samples WHERE id=?').get(current.id);
+  res.render('crm/boox', { sample, title: 'Daily Notes', space: 'work', page: 'boox', pages, note });
+});
+router.get('/crm/work/boox/:id/download', (req, res) => {
+  res.set('Cache-Control', 'private, no-store');
+  const row = crm().prepare('SELECT * FROM boox_work_pages WHERE id=?').get(req.params.id);
+  if (!row) return res.sendStatus(404);
+  res.attachment(`Work-${row.date}-${row.page}.json`).send(row.payload);
+});
+router.post('/crm/work/boox/:id/sample', requireSameOrigin, writeLimiter, (req, res) => {
+  const { correction, revision } = req.body;
+  if (typeof correction !== 'string' || correction.length > 500 || !Number.isSafeInteger(Number(revision))) return res.sendStatus(400);
+  const saved = crm().prepare(`INSERT INTO boox_work_samples(id,revision,correction,original)
+    SELECT id,revision,?,payload FROM boox_work_pages WHERE id=? AND revision=?
+    ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,correction=excluded.correction,original=excluded.original`)
+    .run(correction.trim(),req.params.id,Number(revision));
+  if (!saved.changes) return res.status(409).send('This page changed. Reopen it before saving a correction.');
+  if (!correction.trim()) crm().prepare('DELETE FROM boox_work_samples WHERE id=?').run(req.params.id);
+  res.redirect('/crm/work/boox?id='+encodeURIComponent(req.params.id));
+});
+
+router.get('/crm/work/boox/:id/sample/download', (req, res) => {
+  res.set('Cache-Control', 'private, no-store');
+  const row = crm().prepare('SELECT correction,original FROM boox_work_samples WHERE id=?').get(req.params.id);
+  if (!row) return res.sendStatus(404);
+  res.attachment('Work-sample.json').json({ correction: row.correction, original: JSON.parse(row.original) });
+});
+
 module.exports = router;

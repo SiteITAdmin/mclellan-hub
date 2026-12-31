@@ -84,3 +84,79 @@ test('device HTTP routes reject missing and wrong tokens and return uncached aut
     assert.equal(db.crm().prepare("SELECT count(*) n FROM effects WHERE module='boox_app'").get().n, 0);
   } finally { await new Promise(resolve => server.close(resolve)); }
 });
+
+test('BOOX projects ordered job details, excludes foreign links and separates suggestions', () => {
+  const sql = db.crm();
+  const a = tasks.create('work', { title: 'Send' }), b = tasks.create('work', { title: 'Check' });
+  const done = tasks.create('work', { title: 'Draft' }), other = tasks.create('personal', { title: 'Private' });
+  sql.exec("INSERT INTO task_jobs(id,space,title,goal,made_by) VALUES('j','work','Audit','Report','douglas')");
+  sql.prepare("UPDATE tasks SET job_id='j' WHERE id IN (?,?,?,?)").run(a.id,b.id,done.id,other.id);
+  sql.prepare("UPDATE tasks SET status='completed' WHERE id=?").run(done.id);
+  const refs = ['work','personal'].map(space => ({ source: sources.admitSource({ space, kind: 'note', origin: 'test',
+    externalId: space, title: space, text: 'Source text', occurredAt: T }).source.id }));
+  const help = { order: [b.id,a.id], behind: { text: 'Background', refs }, recommend: 'Start here' };
+  sql.prepare("INSERT INTO job_help(job_id,shape_print,evidence_print,status,help,tried_at,written_at) VALUES('j','','','done',?,?,?)").run(JSON.stringify(help),T,T);
+  sql.prepare("INSERT INTO job_steps(id,job_id,text,refs,state) VALUES('s','j','Consider',?,'suggested')").run(JSON.stringify(refs));
+  sql.prepare("INSERT INTO calendar_events(id,calendar_id,space,title,start_at,end_at) VALUES('meeting','primary','work','Review',?,?)").run(T,T+60);
+  for (const task of [a,other]) sql.prepare("INSERT INTO task_meetings(task_id,state,event_id) VALUES(?,'linked','meeting')").run(task.id);
+  const result = app.sync({ t: T });
+  assert.deepEqual(result.days[7].items.find(e => e.id === 'meeting').tasks.map(t => t.id),[a.id]);
+  const j = result.jobs.j;
+  assert.equal(result.taskDetails[a.id].jobId,'j');
+  assert.equal(result.taskDetails[other.id].jobId,null);
+  assert.deepEqual(j.open.map(t => t.id),[b.id,a.id]);
+  assert.deepEqual(j.done.map(t => t.id),[done.id]);
+  assert.deepEqual([j.goal,j.background.text,j.recommendation,j.suggested[0].text],['Report','Background','Start here','Consider']);
+  for (const line of [j.background,j.suggested[0]]) assert.deepEqual(line.sources.map(s => s.id),[refs[0].source]);
+  assert.ok(!JSON.stringify(j).includes('Private'));
+});
+
+test('Work pages require pairing, retry safely and stay behind Douglas login', async () => {
+  const express = require('express');
+  const site = express();
+  site.set('view engine','ejs');
+  site.use(express.json(),express.urlencoded({ extended: false }),require('../routes/boox-app'));
+  site.use((req,res,next) => {
+    if (req.get('test-login')) { req.portfolioUser = 'douglas'; req.session = { adminUser:'douglas' }; }
+    next();
+  },require('../routes/crm'));
+  const server = await new Promise(resolve => { const s = site.listen(0,'127.0.0.1',() => resolve(s)); });
+  try {
+    process.env.HUB_BOOX_TOKEN = 'paired';
+    const base = 'http://127.0.0.1:' + server.address().port;
+    const p = { id: require('node:crypto').randomUUID(), date:TODAY, page:1, revision:2, space:'work', paper:'dots',
+      label:'<sample>', strokes:[{ tool:'pen',meeting:'m',points:[[20,30,0.5,T*1000,7],[30,40,1,T*1000+2,9]] }] };
+    const send = (body,token='paired') => fetch(base+'/api/crm/boox/pages',{ method:'POST',
+      headers:{ authorization:'Bearer '+token,'content-type':'application/json' }, body:JSON.stringify(body) });
+    assert.equal((await send(p,'wrong')).status,401);
+    for (const bad of [{space:'personal'},{page:0},{date:'2026-02-30'},{label:'a'.repeat(501)},
+      {strokes:[{...p.strokes[0],points:[[2101,0,1,1,1]]}]},{strokes:Array(5001).fill({})}]) {
+      assert.equal((await send({...p,...bad})).status,400);
+    }
+    db.crm().prepare("INSERT INTO calendar_events(id,calendar_id,space,title,start_at,end_at) VALUES('private','primary','personal','Private',?,?)").run(T,T+60);
+    assert.equal((await send({...p,strokes:[{...p.strokes[0],meeting:'private'}]})).status,400);
+    for (let i=0;i<2;i++) assert.deepEqual(await (await send(p)).json(),{ok:true,id:p.id,revision:2});
+    assert.equal((await send({...p,label:'changed'})).status,409);
+    assert.equal((await send({...p,revision:1})).status,409);
+    assert.equal((await send({...p,revision:3})).status,200);
+    const url = base+'/crm/work/boox', headers = {'test-login':'1'};
+    assert.equal((await fetch(url,{redirect:'manual'})).status,302);
+    assert.equal((await fetch(url+'/'+p.id+'/download',{redirect:'manual'})).status,302);
+    const review = await fetch(url,{headers});
+    assert.match(review.headers.get('cache-control'),/no-store/);
+    const html = await review.text();
+    assert.match(html,/&lt;sample&gt;/);
+    assert.match(html,/20,30 30,40/);
+    assert.deepEqual(await (await fetch(url+'/'+p.id+'/download',{headers})).json(),{...p,revision:3});
+    const sample = url+'/'+p.id+'/sample';
+    const save = (revision, origin) => fetch(sample,{method:'POST', redirect:'manual', headers:{...headers,origin},
+      body:new URLSearchParams({ correction:'Sample',revision })});
+    assert.equal((await save(3,'https://other.invalid')).status,403);
+    assert.equal((await save(2,base)).status,409);
+    assert.equal((await save(3,base)).status,302);
+    assert.equal((await send({...p,revision:4,label:'later'})).status,200);
+    assert.deepEqual(await (await fetch(sample+'/download',{headers})).json(),{correction:'Sample',original:{...p,revision:3}});
+    assert.equal((await fetch(base+'/crm/personal/boox',{headers})).status,404);
+    assert.equal(db.crm().prepare('SELECT count(*) n FROM tasks').get().n,0);
+  } finally { await new Promise(resolve => server.close(resolve)); }
+});

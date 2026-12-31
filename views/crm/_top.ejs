@@ -26,6 +26,7 @@
     ${nav(`/crm/${base}/calendar`, 'calendar', 'Calendar', 'calendar')}
     ${nav(`/crm/${base}/tasks`, 'tasks', 'Tasks', 'tasks')}
     ${nav(`/crm/${base}/meetings`, 'meeting', 'Meetings', 'meetings', locals.krispWaiting ? `<span class="count">${locals.krispWaiting}<span class="sr-only"> waiting</span></span>` : '')}
+    ${space === "work" ? nav("/crm/work/boox", "note", "Daily Notes", "boox") : ""}
     ${base === 'work' ? nav('/crm/work/briefing', 'briefing', 'Briefing', 'briefing') : ''}
     <div class="nav-group">Knowledge</div>
     ${nav(`/crm/${base}/people`, 'people', 'People', 'people')}

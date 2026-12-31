@@ -1,0 +1,36 @@
+<%- include('_top') %>
+<section>
+  <h1>Work · Daily Notes</h1>
+  <% if (!note) { %><p>No pages received yet.</p><% } else { %>
+  <form method="get">
+    <select name="id" aria-label="Daily Note">
+      <% for (const p of pages) { %><option value="<%= p.id %>" <%= p.id === note.id ? 'selected' : '' %>><%= p.date %> · Page <%= p.page %></option><% } %>
+    </select>
+    <button class="btn">Open</button>
+    <a href="/crm/work/boox/<%= note.id %>/download">Download original strokes (JSON)</a>
+  </form>
+  <form method="post" action="/crm/work/boox/<%= note.id %>/sample">
+    <input type="hidden" name="revision" value="<%= note.revision %>">
+    <label>Typed sample for this page
+      <textarea name="correction" maxlength="500"><%= sample?.revision === note.revision ? sample.correction : note.label %></textarea>
+    </label>
+    <button class="btn">Save sample</button>
+    <% if (sample) { %>
+      <a href="/crm/work/boox/<%= note.id %>/sample/download">Download sample · revision <%= sample.revision %></a>
+      <p>Saving replaces the previous sample with the current page. Save an empty correction to remove it.</p>
+    <% } %>
+  </form>
+  <svg viewBox="0 0 2100 2970" width="100%" role="img" aria-label="Handwriting on page <%= note.page %>">
+    <defs><pattern id="paper" width="50" height="<%= note.paper === 'dots' ? 50 : 70 %>" patternUnits="userSpaceOnUse">
+      <% if (note.paper === 'dots') { %><circle cx="25" cy="25" r="2" fill="#aaa"/>
+      <% } else if (note.paper === 'ruled') { %><path d="M0 25H50" stroke="#ccc" stroke-width="2"/><% } %>
+    </pattern></defs>
+    <rect width="2100" height="2970" fill="white"/>
+    <rect width="2100" height="2970" fill="url(#paper)"/>
+    <% for (const s of note.strokes) { %>
+      <polyline fill="none" stroke="<%= s.tool === 'pen' ? 'black' : 'white' %>" stroke-width="<%= s.tool === 'pen' ? 5 : 45 %>" stroke-linecap="round" stroke-linejoin="round" points="<%= [s.points[0], ...s.points].map(a => a[0]+','+a[1]).join(' ') %>"/>
+    <% } %>
+  </svg>
+  <% } %>
+</section>
+<%- include('_bottom') %>

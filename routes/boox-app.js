@@ -21,4 +21,11 @@ router.get('/api/crm/boox/sync', limiter, requireDevice, (req, res) => {
   catch (err) { console.error('[boox-app] sync failed:', err); res.status(500).json({ error: 'Could not load the tablet snapshot' }); }
 });
 
+router.post("/api/crm/boox/pages", limiter, requireDevice, (req, res) => {
+  const status = require("../lib/crm/boox-pages").accept(req.body);
+  if (status !== 200) return res.status(status).json({ error: status === 409 ? "Page conflict" : "Invalid Work page" });
+  const { id, revision } = req.body;
+  res.json({ ok: true, id, revision });
+});
+
 module.exports = router;
