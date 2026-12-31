@@ -65,7 +65,7 @@ function speakerSuggestions(space) {
   return out;
 }
 
-const SKIP_NAV_COUNTS_RE = /^\/(?:krisp|turn\/state|(?:work|personal)\/(?:money|house)(?:\/|$))|\/download$/;
+const SKIP_NAV_COUNTS_RE = /^\/(?:krisp|turn\/state|(?:work|personal)\/(?:money|house)(?:\/|$))|\/(?:download|pdf)$/;
 router.use('/crm', requireDouglasAuth, (req, res, next) => {
   const skipHtmlChrome = req.method !== 'GET' || wantsJson(req) || isPoll(req) || req.path === '/' || SKIP_NAV_COUNTS_RE.test(req.path);
   consumeFlash(req, res, skipHtmlChrome);
@@ -1341,13 +1341,108 @@ router.post('/crm/:space/note', spaceParam, requireSameOrigin, writeLimiter, (re
   }
 });
 
+const booxUploadFile = multer({ storage: memoryStorage, limits: { fileSize: 20 * 1024 * 1024, files: 1 } }).single('file');
+
 router.get('/crm/work/boox', (req, res) => {
   res.set('Cache-Control', 'private, no-store');
+  const boox = require('../lib/crm/boox');
   const pages = crm().prepare('SELECT id,date,page FROM boox_work_pages ORDER BY date DESC,page').all();
   const current = pages.find(p => p.id === req.query.id) || pages[0];
   const note = current && JSON.parse(crm().prepare('SELECT payload FROM boox_work_pages WHERE id=?').get(current.id).payload);
   const sample = current && crm().prepare('SELECT correction,revision FROM boox_work_samples WHERE id=?').get(current.id);
-  res.render('crm/boox', { sample, title: 'Daily Notes', space: 'work', page: 'boox', pages, note });
+  res.render('crm/boox', {
+    title: 'Daily Notes',
+    space: 'work',
+    page: 'boox',
+    reviewPages: boox.reviewPages('work'),
+    notebooks: boox.list(),
+    corrections: boox.getCorrections(),
+    health: boox.health('work'),
+    pages,
+    note,
+    sample,
+  });
+});
+
+router.get('/crm/work/boox/page/:id/pdf', (req, res) => {
+  res.set('Cache-Control', 'private, no-store');
+  const row = crm().prepare(`SELECT p.pdf, p.page_no, n.name FROM notebook_pages p
+    JOIN notebooks n ON n.id = p.notebook_id WHERE p.id = ? AND n.space = 'work'`).get(req.params.id);
+  if (!row) return res.sendStatus(404);
+  res.set('Content-Type', 'application/pdf');
+  res.set('Content-Disposition', `inline; filename="boox-page-${row.page_no}.pdf"`);
+  res.send(row.pdf);
+});
+
+router.post('/crm/work/boox/page/:id/confirm', requireSameOrigin, writeLimiter, (req, res) => {
+  const boox = require('../lib/crm/boox');
+  try {
+    boox.confirm(req.params.id, req.body.text, { misread: req.body.misread, actual: req.body.actual });
+    flash(req, 'Handwriting confirmed and admitted to Work sources.');
+  } catch (err) {
+    flash(req, err.message, 'bad');
+  }
+  res.redirect('/crm/work/boox');
+});
+
+router.post('/crm/work/boox/notebook/:id/configure', requireSameOrigin, writeLimiter, (req, res) => {
+  const boox = require('../lib/crm/boox');
+  try {
+    boox.configure(req.params.id, 'work', req.body.kind);
+    flash(req, 'Notebook classified into Work.');
+  } catch (err) {
+    flash(req, err.message, 'bad');
+  }
+  res.redirect('/crm/work/boox');
+});
+
+router.post('/crm/work/boox/vocab', requireSameOrigin, writeLimiter, (req, res) => {
+  const boox = require('../lib/crm/boox');
+  try {
+    if (req.body.action === 'remove') {
+      boox.removeCorrection(Number(req.body.index));
+      flash(req, 'Handwriting correction removed.');
+    } else {
+      boox.addCorrection(req.body.misread, req.body.actual);
+      flash(req, 'Handwriting correction added.');
+    }
+  } catch (err) {
+    flash(req, err.message, 'bad');
+  }
+  res.redirect('/crm/work/boox#vocab');
+});
+
+router.post('/crm/work/boox/upload', requireSameOrigin, writeLimiter, (req, res) => {
+  booxUploadFile(req, res, async err => {
+    if (err) {
+      flash(req, err instanceof multer.MulterError && err.code === 'LIMIT_FILE_SIZE' ? 'File exceeds 20 MB.' : err.message, 'bad');
+      return res.redirect('/crm/work/boox');
+    }
+    if (!req.file) {
+      flash(req, 'Choose a PDF or .note file to upload.', 'bad');
+      return res.redirect('/crm/work/boox');
+    }
+    try {
+      const boox = require('../lib/crm/boox');
+      const r = await boox.ingestUpload({ filename: req.file.originalname, buffer: req.file.buffer, date: req.body?.date });
+      flash(req, r.note
+        ? `Uploaded .note container (${r.entries.length} entries recorded).`
+        : `Uploaded PDF: ${r.pages} new page${r.pages === 1 ? '' : 's'} queued for reading (${r.totalPages} total).`);
+    } catch (e) {
+      flash(req, e.message, 'bad');
+    }
+    res.redirect('/crm/work/boox');
+  });
+});
+
+router.post('/crm/work/boox/sync', requireSameOrigin, writeLimiter, async (req, res) => {
+  try {
+    const r = await require('../lib/crm/boox').run();
+    flash(req, `BOOX Drive sync complete: ${r.discovered} notebook${r.discovered === 1 ? '' : 's'} checked, ${r.pages} new page${r.pages === 1 ? '' : 's'} queued.`);
+  } catch (err) {
+    flash(req, `BOOX Drive sync failed: ${err.message}`, 'bad');
+  }
+  res.redirect('/crm/work/boox');
 });
 router.get('/crm/work/boox/:id/download', (req, res) => {
   res.set('Cache-Control', 'private, no-store');

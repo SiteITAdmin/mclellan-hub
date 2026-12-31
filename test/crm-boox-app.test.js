@@ -56,8 +56,10 @@ test('the BOOX snapshot contains both calendars, open tasks, and cited guidance'
   const block = day.items.find(i => i.type === 'task');
   assert.deepEqual([block.title, block.space, block.from], ['Renew passport', 'personal', '19:00']);
   assert.deepEqual(day.allDay.map(b => [b.title, b.space]), [['Half term', 'personal']]);
-  assert.ok(out.days.every(day => !Object.hasOwn(day, 'notes')));
-  assert.equal(Object.hasOwn(out, 'readerRetryAt'), false);
+  assert.ok(out.days.every(d => d.notes && d.notes.work && d.notes.work.title === `${d.date} Work`));
+  assert.equal(day.notes.work.state, 'none');
+  assert.equal(day.notes.work.pages, 0);
+  assert.equal(out.readerRetryAt, null);
   assert.equal(out.spaces.personal.tasks[0].title, 'Renew passport');
   assert.equal(out.spaces.personal.tasks[0].overdue, true);
   assert.match(out.spaces.personal.tasks[0].planned, /19:00$/);
@@ -158,5 +160,78 @@ test('Work pages require pairing, retry safely and stay behind Douglas login', a
     assert.deepEqual(await (await fetch(sample+'/download',{headers})).json(),{correction:'Sample',original:{...p,revision:3}});
     assert.equal((await fetch(base+'/crm/personal/boox',{headers})).status,404);
     assert.equal(db.crm().prepare('SELECT count(*) n FROM tasks').get().n,0);
+  } finally { await new Promise(resolve => server.close(resolve)); }
+});
+
+test('POST /api/crm/boox/opened records idempotent receipts, updates day.notes state, and alerts when missing after 3 hours', async () => {
+  const express = require('express');
+  const serverApp = express();
+  serverApp.use(express.json());
+  serverApp.use(require('../routes/boox-app'));
+  const server = await new Promise(resolve => { const s = serverApp.listen(0, '127.0.0.1', () => resolve(s)); });
+  const base = `http://127.0.0.1:${server.address().port}/api/crm/boox`;
+  try {
+    process.env.HUB_BOOX_TOKEN = 'opened-token';
+    const headers = { authorization: 'Bearer opened-token', 'content-type': 'application/json' };
+    assert.equal((await fetch(`${base}/opened`, { method: 'POST', headers, body: JSON.stringify({ date: 'bad', space: 'work' }) })).status, 400);
+    assert.equal((await fetch(`${base}/opened`, { method: 'POST', headers, body: JSON.stringify({ date: TODAY, space: 'personal' }) })).status, 400);
+
+    const payload = { id: 'receipt-12345678', date: TODAY, space: 'work', created: true, at: T - 4 * 3600 };
+    const r1 = await fetch(`${base}/opened`, { method: 'POST', headers, body: JSON.stringify(payload) });
+    assert.equal(r1.status, 200);
+    assert.deepEqual(await r1.json(), { ok: true, title: `${TODAY} Work` });
+    const r2 = await fetch(`${base}/opened`, { method: 'POST', headers, body: JSON.stringify(payload) });
+    assert.equal(r2.status, 200);
+    assert.equal(db.crm().prepare("SELECT COUNT(*) n FROM effects WHERE module='boox_app'").get().n, 1);
+
+    const snap = app.sync({ t: T });
+    const todayEntry = snap.days.find(d => d.date === TODAY);
+    assert.equal(todayEntry.notes.work.state, 'opened');
+    assert.equal(todayEntry.notes.work.opened, T - 4 * 3600);
+    assert.equal(app.missingNotes(T).length, 1);
+    assert.equal(app.health('work', T).length, 1);
+    assert.equal(app.health('personal', T).length, 0);
+  } finally { await new Promise(resolve => server.close(resolve)); }
+});
+
+test('POST /api/crm/boox/upload accepts multipart PDF and .note Share uploads and rejects invalid files', async () => {
+  const { PDFDocument } = require('pdf-lib');
+  const pdf = await PDFDocument.create();
+  pdf.addPage([595, 842]);
+  const pdfBytes = Buffer.from(await pdf.save());
+
+  const express = require('express');
+  const serverApp = express();
+  serverApp.use(express.json());
+  serverApp.use(require('../routes/boox-app'));
+  const server = await new Promise(resolve => { const s = serverApp.listen(0, '127.0.0.1', () => resolve(s)); });
+  const base = `http://127.0.0.1:${server.address().port}/api/crm/boox`;
+  try {
+    process.env.HUB_BOOX_TOKEN = 'upload-token';
+    const auth = { authorization: 'Bearer upload-token' };
+
+    const missing = await fetch(`${base}/upload`, { method: 'POST', headers: auth });
+    assert.equal(missing.status, 400);
+
+    const badForm = new FormData();
+    badForm.append('file', new Blob(['not a pdf'], { type: 'text/plain' }), 'notes.txt');
+    const badRes = await fetch(`${base}/upload`, { method: 'POST', headers: auth, body: badForm });
+    assert.equal(badRes.status, 400);
+
+    const goodForm = new FormData();
+    goodForm.append('date', TODAY);
+    goodForm.append('file', new Blob([pdfBytes], { type: 'application/pdf' }), `${TODAY} Work.pdf`);
+    const okRes = await fetch(`${base}/upload`, { method: 'POST', headers: auth, body: goodForm });
+    assert.equal(okRes.status, 200);
+    const body = await okRes.json();
+    assert.equal(body.ok, true);
+    assert.equal(body.pages, 1);
+    assert.equal(body.totalPages, 1);
+    assert.equal(body.notebookId, `upload:${TODAY}:${TODAY}-work`);
+
+    const snap = app.sync({ t: T });
+    const todayEntry = snap.days.find(d => d.date === TODAY);
+    assert.equal(todayEntry.notes.work.state, 'reading');
+    assert.equal(todayEntry.notes.work.waiting, 1);
   } finally { await new Promise(resolve => server.close(resolve)); }
 });

@@ -1,36 +1,202 @@
 <%- include('_top') %>
 <section>
-  <h1>Work · Daily Notes</h1>
-  <% if (!note) { %><p>No pages received yet.</p><% } else { %>
-  <form method="get">
-    <select name="id" aria-label="Daily Note">
-      <% for (const p of pages) { %><option value="<%= p.id %>" <%= p.id === note.id ? 'selected' : '' %>><%= p.date %> · Page <%= p.page %></option><% } %>
-    </select>
-    <button class="btn">Open</button>
-    <a href="/crm/work/boox/<%= note.id %>/download">Download original strokes (JSON)</a>
-  </form>
-  <form method="post" action="/crm/work/boox/<%= note.id %>/sample">
-    <input type="hidden" name="revision" value="<%= note.revision %>">
-    <label>Typed sample for this page
-      <textarea name="correction" maxlength="500"><%= sample?.revision === note.revision ? sample.correction : note.label %></textarea>
-    </label>
-    <button class="btn">Save sample</button>
-    <% if (sample) { %>
-      <a href="/crm/work/boox/<%= note.id %>/sample/download">Download sample · revision <%= sample.revision %></a>
-      <p>Saving replaces the previous sample with the current page. Save an empty correction to remove it.</p>
+  <h1>Work · Daily Notes (BOOX)</h1>
+  <p class="subline">Native BOOX Notes wrapper — synced from Google Drive or shared directly from the tablet.</p>
+
+  <% if (health && health.length) { %>
+    <div class="panel" style="margin-bottom:16px">
+      <h2>Status &amp; warnings</h2>
+      <ul>
+        <% for (const item of health) { %>
+          <li><strong><%= item.level === 'bad' ? 'Error' : 'Notice' %>:</strong> <%= item.text %></li>
+        <% } %>
+      </ul>
+    </div>
+  <% } %>
+
+  <div class="panel" style="margin-bottom:20px">
+    <h2>Handwriting review queue (<%= reviewPages.length %>)</h2>
+    <% if (!reviewPages.length) { %>
+      <p class="subline">No pages waiting for handwriting check.</p>
+    <% } else { %>
+      <% for (const p of reviewPages) { %>
+        <article id="review-<%= p.id %>" style="border-top:1px solid var(--line,#ddd);padding:14px 0">
+          <div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap">
+            <strong><%= p.notebook_name %> · Page <%= p.page_no %></strong>
+            <a class="btn" href="/crm/work/boox/page/<%= encodeURIComponent(p.id) %>/pdf" target="_blank" rel="noopener">Open page PDF</a>
+          </div>
+          <% if (p.uncertainty) { %>
+            <p class="subline" style="margin:6px 0">Check: <%= p.uncertainty %></p>
+          <% } %>
+          <form method="post" action="/crm/work/boox/page/<%= encodeURIComponent(p.id) %>/confirm">
+            <label style="display:block;margin:8px 0">
+              <span>Transcribed text</span>
+              <textarea name="text" rows="8" style="width:100%;font-family:inherit" maxlength="30000"><%= p.text %></textarea>
+            </label>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:end;margin:8px 0">
+              <label>
+                <span>Optional misread</span><br>
+                <input type="text" name="misread" maxlength="120" placeholder="e.g. Inture">
+              </label>
+              <label>
+                <span>Actual word</span><br>
+                <input type="text" name="actual" maxlength="120" placeholder="e.g. Intune">
+              </label>
+              <button class="btn primary" type="submit">Confirm &amp; admit to Work</button>
+            </div>
+          </form>
+        </article>
+      <% } %>
     <% } %>
-  </form>
-  <svg viewBox="0 0 2100 2970" width="100%" role="img" aria-label="Handwriting on page <%= note.page %>">
-    <defs><pattern id="paper" width="50" height="<%= note.paper === 'dots' ? 50 : 70 %>" patternUnits="userSpaceOnUse">
-      <% if (note.paper === 'dots') { %><circle cx="25" cy="25" r="2" fill="#aaa"/>
-      <% } else if (note.paper === 'ruled') { %><path d="M0 25H50" stroke="#ccc" stroke-width="2"/><% } %>
-    </pattern></defs>
-    <rect width="2100" height="2970" fill="white"/>
-    <rect width="2100" height="2970" fill="url(#paper)"/>
-    <% for (const s of note.strokes) { %>
-      <polyline fill="none" stroke="<%= s.tool === 'pen' ? 'black' : 'white' %>" stroke-width="<%= s.tool === 'pen' ? 5 : 45 %>" stroke-linecap="round" stroke-linejoin="round" points="<%= [s.points[0], ...s.points].map(a => a[0]+','+a[1]).join(' ') %>"/>
+  </div>
+
+  <div class="panel" style="margin-bottom:20px">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+      <h2>Synced Native Notebooks (<%= notebooks.length %>)</h2>
+      <form method="post" action="/crm/work/boox/sync">
+        <button class="btn primary" type="submit">Sync Drive now</button>
+      </form>
+    </div>
+
+    <form method="post" action="/crm/work/boox/upload" enctype="multipart/form-data" style="margin:12px 0;padding:12px;border:1px solid var(--line,#ddd);border-radius:8px">
+      <strong>Upload PDF or .note directly</strong>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:end;margin-top:8px">
+        <label>
+          <span>File (.pdf or .note, up to 20 MB)</span><br>
+          <input type="file" name="file" accept=".pdf,.note,application/pdf" required>
+        </label>
+        <label>
+          <span>Date (optional, YYYY-MM-DD)</span><br>
+          <input type="date" name="date">
+        </label>
+        <button class="btn" type="submit">Upload</button>
+      </div>
+    </form>
+
+    <% if (!notebooks.length) { %>
+      <p class="subline">No native notebooks captured yet.</p>
+    <% } else { %>
+      <table style="width:100%;border-collapse:collapse">
+        <thead>
+          <tr style="text-align:left;border-bottom:1px solid var(--line,#ddd)">
+            <th style="padding:6px 4px">Notebook</th>
+            <th style="padding:6px 4px">Classification</th>
+            <th style="padding:6px 4px">Pages</th>
+            <th style="padding:6px 4px">Queue</th>
+          </tr>
+        </thead>
+        <tbody>
+          <% for (const n of notebooks) { %>
+            <tr style="border-bottom:1px solid var(--line,#eee)">
+              <td style="padding:8px 4px">
+                <strong><%= n.name %></strong>
+                <% if (n.day) { %><div class="subline"><%= n.day %></div><% } %>
+                <% if (n.error) { %><div class="subline" style="color:#b00020"><%= n.error %></div><% } %>
+              </td>
+              <td style="padding:8px 4px">
+                <% if (n.space && n.kind) { %>
+                  <%= n.space %> · <%= n.kind %>
+                <% } else { %>
+                  <form method="post" action="/crm/work/boox/notebook/<%= encodeURIComponent(n.id) %>/configure" style="display:flex;gap:6px;align-items:center">
+                    <select name="kind" aria-label="Notebook kind for <%= n.name %>">
+                      <option value="meetings">Work · Meetings</option>
+                      <option value="todos">Work · To-dos</option>
+                      <option value="journal">Work · Journal</option>
+                    </select>
+                    <button class="btn" type="submit">Classify</button>
+                  </form>
+                <% } %>
+              </td>
+              <td style="padding:8px 4px"><%= n.page_count %></td>
+              <td style="padding:8px 4px">
+                <% if (n.waiting) { %><%= n.waiting %> waiting <% } %>
+                <% if (n.reviewing) { %><%= n.reviewing %> review <% } %>
+                <% if (n.failed) { %><%= n.failed %> failed <% } %>
+                <% if (!n.waiting && !n.reviewing && !n.failed) { %>Up to date<% } %>
+              </td>
+            </tr>
+          <% } %>
+        </tbody>
+      </table>
     <% } %>
-  </svg>
+  </div>
+
+  <div class="panel" id="vocab" style="margin-bottom:20px">
+    <h2>Personal Handwriting Vocabulary</h2>
+    <p class="subline">Spelling hints sent to the handwriting vision reader alongside Work colleagues, projects, and meetings.</p>
+
+    <h3>Seeded baseline (Notebook-5 v1)</h3>
+    <ul>
+      <% for (const c of corrections.defaults) { %>
+        <li><code><%= c.misread %></code> → <strong><%= c.actual %></strong></li>
+      <% } %>
+    </ul>
+
+    <h3>Custom corrections (<%= corrections.custom.length %>)</h3>
+    <% if (!corrections.custom.length) { %>
+      <p class="subline">No custom corrections added yet.</p>
+    <% } else { %>
+      <ul>
+        <% corrections.custom.forEach((c, idx) => { %>
+          <li style="margin:4px 0">
+            <code><%= c.misread %></code> → <strong><%= c.actual %></strong>
+            <form method="post" action="/crm/work/boox/vocab" style="display:inline;margin-left:8px">
+              <input type="hidden" name="action" value="remove">
+              <input type="hidden" name="index" value="<%= idx %>">
+              <button class="btn" type="submit">Remove</button>
+            </form>
+          </li>
+        <% }) %>
+      </ul>
+    <% } %>
+
+    <form method="post" action="/crm/work/boox/vocab" style="display:flex;gap:8px;flex-wrap:wrap;align-items:end;margin-top:10px">
+      <input type="hidden" name="action" value="add">
+      <label>
+        <span>Misread</span><br>
+        <input type="text" name="misread" maxlength="120" required placeholder="e.g. Teems">
+      </label>
+      <label>
+        <span>Actual</span><br>
+        <input type="text" name="actual" maxlength="120" required placeholder="e.g. Teams">
+      </label>
+      <button class="btn primary" type="submit">Add correction</button>
+    </form>
+  </div>
+
+  <% if (pages && pages.length && note) { %>
+    <div class="panel">
+      <h2>Legacy In-App Pages</h2>
+      <form method="get">
+        <select name="id" aria-label="Daily Note">
+          <% for (const p of pages) { %><option value="<%= p.id %>" <%= p.id === note.id ? 'selected' : '' %>><%= p.date %> · Page <%= p.page %></option><% } %>
+        </select>
+        <button class="btn">Open</button>
+        <a href="/crm/work/boox/<%= note.id %>/download">Download original strokes (JSON)</a>
+      </form>
+      <form method="post" action="/crm/work/boox/<%= note.id %>/sample">
+        <input type="hidden" name="revision" value="<%= note.revision %>">
+        <label>Typed sample for this page
+          <textarea name="correction" maxlength="500"><%= sample?.revision === note.revision ? sample.correction : note.label %></textarea>
+        </label>
+        <button class="btn">Save sample</button>
+        <% if (sample) { %>
+          <a href="/crm/work/boox/<%= note.id %>/sample/download">Download sample · revision <%= sample.revision %></a>
+          <p>Saving replaces the previous sample with the current page. Save an empty correction to remove it.</p>
+        <% } %>
+      </form>
+      <svg viewBox="0 0 2100 2970" width="100%" role="img" aria-label="Handwriting on page <%= note.page %>">
+        <defs><pattern id="paper" width="50" height="<%= note.paper === 'dots' ? 50 : 70 %>" patternUnits="userSpaceOnUse">
+          <% if (note.paper === 'dots') { %><circle cx="25" cy="25" r="2" fill="#aaa"/>
+          <% } else if (note.paper === 'ruled') { %><path d="M0 25H50" stroke="#ccc" stroke-width="2"/><% } %>
+        </pattern></defs>
+        <rect width="2100" height="2970" fill="white"/>
+        <rect width="2100" height="2970" fill="url(#paper)"/>
+        <% for (const s of note.strokes) { %>
+          <polyline fill="none" stroke="<%= s.tool === 'pen' ? 'black' : 'white' %>" stroke-width="<%= s.tool === 'pen' ? 5 : 45 %>" stroke-linecap="round" stroke-linejoin="round" points="<%= [s.points[0], ...s.points].map(a => a[0]+','+a[1]).join(' ') %>"/>
+        <% } %>
+      </svg>
+    </div>
   <% } %>
 </section>
 <%- include('_bottom') %>
