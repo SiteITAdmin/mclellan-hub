@@ -26,6 +26,7 @@ const taskJobs = require('../lib/crm/task-jobs');
 const planner = require('../lib/crm/planner');
 const { crm } = require('../lib/crm/db');
 const museWhatsapp = require('../lib/crm/muse-whatsapp');
+const mcpKeys = require('../lib/crm/mcp-keys');
 
 const router = express.Router();
 const writeLimiter = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 300, keyPrefix: 'crm-write' });
@@ -133,8 +134,86 @@ router.get('/crm/settings', (req, res) => {
     imessage,
     imports: { waiting: imports.count(), connected: imports.connected(), run: runs.contacts_sync },
     notifications: { devices: notifications.list().length },
+    mcp: { active: mcpKeys.activeKeyCount(), paused: mcpKeys.isPaused() },
     hasWorkCalendar: require('../lib/crm/config').calendars.some(c => c.space === 'work'),
   });
+});
+
+// ── MCP Connectors (/crm/mcp) ──────────────────────────────────────────────
+router.get('/crm/mcp', (req, res) => {
+  res.set('Cache-Control', 'private, no-store');
+  res.render('crm/mcp', {
+    page: 'mcp', space: null, title: 'MCP Connectors',
+    paused: mcpKeys.isPaused(),
+    keys: mcpKeys.listKeys(),
+    audit: mcpKeys.recentAudit(50),
+    scopes: mcpKeys.SCOPE_META,
+    defaultScopes: mcpKeys.DEFAULT_SCOPES,
+    defaultSpaces: mcpKeys.DEFAULT_SPACES,
+    endpointUrl: `${tasks.baseUrl()}/api/mcp`,
+  });
+});
+
+router.post('/crm/mcp/:action(pause|resume)', requireSameOrigin, writeLimiter, (req, res) => {
+  const pausing = req.params.action === 'pause';
+  mcpKeys.setPaused(pausing);
+  flash(req, pausing ? 'MCP access is paused globally. External agents receive 503 until you resume.' : 'MCP access resumed.');
+  res.redirect(303, '/crm/mcp');
+});
+
+router.post('/crm/mcp/keys', requireSameOrigin, writeLimiter, (req, res) => {
+  res.set('Cache-Control', 'private, no-store');
+  try {
+    const { key, record } = mcpKeys.createKey({
+      name: req.body.name,
+      spaces: req.body.spaces ?? [],
+      scopes: req.body.scopes ?? [],
+    });
+    return res.render('crm/mcp-key', {
+      page: 'mcp', space: null, title: `MCP Key · ${record.name}`,
+      key,
+      record,
+      endpointUrl: `${tasks.baseUrl()}/api/mcp`,
+    });
+  } catch (err) {
+    flash(req, err.message, 'bad');
+    return res.redirect(303, '/crm/mcp');
+  }
+});
+
+router.post('/crm/mcp/keys/:id/:action(pause|resume)', requireSameOrigin, writeLimiter, (req, res) => {
+  try {
+    const pausing = req.params.action === 'pause';
+    const rec = mcpKeys.updateKey(req.params.id, { paused: pausing });
+    flash(req, pausing ? `Paused MCP key “${rec.name}”.` : `Resumed MCP key “${rec.name}”.`);
+  } catch (err) {
+    flash(req, err.message, 'bad');
+  }
+  res.redirect(303, '/crm/mcp');
+});
+
+router.post('/crm/mcp/keys/:id/update', requireSameOrigin, writeLimiter, (req, res) => {
+  try {
+    const rec = mcpKeys.updateKey(req.params.id, {
+      name: req.body.name,
+      spaces: req.body.spaces ?? [],
+      scopes: req.body.scopes ?? [],
+    });
+    flash(req, `Updated MCP key “${rec.name}”.`);
+  } catch (err) {
+    flash(req, err.message, 'bad');
+  }
+  res.redirect(303, '/crm/mcp');
+});
+
+router.post('/crm/mcp/keys/:id/revoke', requireSameOrigin, writeLimiter, (req, res) => {
+  try {
+    const rec = mcpKeys.revokeKey(req.params.id);
+    flash(req, `Revoked MCP key “${rec.name}”. It can no longer authenticate.`);
+  } catch (err) {
+    flash(req, err.message, 'bad');
+  }
+  res.redirect(303, '/crm/mcp');
 });
 
 router.get('/crm/imports', (req, res) => {

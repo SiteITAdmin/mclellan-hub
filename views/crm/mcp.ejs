@@ -1,0 +1,229 @@
+<%- include('_top') %>
+<%
+  const fmtIso = iso => {
+    if (!iso) return 'Never';
+    const ts = Math.floor(Date.parse(iso) / 1000);
+    return Number.isFinite(ts) ? fmt(ts) : iso;
+  };
+%>
+<div class="title-row">
+  <div>
+    <h1>MCP Connectors</h1>
+    <p class="subline">Scoped Streamable HTTP MCP server at <code class="mcp-code"><%= endpointUrl %></code> for external agents (Meta Muse, GrokBot, T3 Code).</p>
+  </div>
+  <div class="acts">
+    <form class="inline-form" method="post" action="/crm/mcp/<%= paused ? 'resume' : 'pause' %>">
+      <button class="btn small <%= paused ? 'primary' : '' %>" type="submit"><%= paused ? 'Resume MCP globally' : 'Pause MCP globally' %></button>
+    </form>
+  </div>
+</div>
+
+<section class="grid first">
+  <div class="panel s4">
+    <div class="panel-head">
+      <h2>Server status</h2>
+      <span class="pill <%= paused ? 'neg' : 'neutral' %>"><%= paused ? 'Paused' : 'Active' %></span>
+    </div>
+    <% if (paused) { %>
+      <p><strong>Global pause is on.</strong> Every call to <code class="mcp-code">/api/mcp</code> returns HTTP 503 until you resume.</p>
+    <% } else { %>
+      <p>Stateless Streamable HTTP JSON-RPC 2.0 endpoint ready for scoped Bearer or <code class="mcp-code">X-API-Key</code> clients.</p>
+    <% } %>
+    <p class="subline">Each key only sees the spaces and scopes you grant. Plaintext keys are never stored and are shown once on creation. WhatsApp search also honours the WhatsApp pause switch.</p>
+    <p class="subline"><a href="/crm/whatsapp#muse">Legacy Muse WhatsApp connector →</a></p>
+  </div>
+
+  <div class="panel s8">
+    <div class="panel-head"><h2>Create new MCP key</h2></div>
+    <form method="post" action="/crm/mcp/keys" class="list">
+      <div class="field">
+        <label for="mcp-key-name">Connector name</label>
+        <input class="input" id="mcp-key-name" name="name" type="text" required maxlength="80" placeholder="e.g. Meta Muse, GrokBot, T3 Code">
+      </div>
+
+      <div class="field">
+        <label>Allowed spaces</label>
+        <div class="mcp-spaces">
+          <label class="mcp-check">
+            <input type="checkbox" name="spaces" value="personal" <%= defaultSpaces.includes('personal') ? 'checked' : '' %>>
+            <span><strong>Personal</strong><small>Gmail, WhatsApp, House, Money</small></span>
+          </label>
+          <label class="mcp-check">
+            <input type="checkbox" name="spaces" value="work" <%= defaultSpaces.includes('work') ? 'checked' : '' %>>
+            <span><strong>Work</strong><small>Outlook, meetings, BOOX daily notes</small></span>
+          </label>
+        </div>
+      </div>
+
+      <div class="field">
+        <label>Scopes</label>
+        <div class="mcp-checks">
+          <% for (const sc of scopes) { %>
+            <label class="mcp-check">
+              <input type="checkbox" name="scopes" value="<%= sc.id %>" <%= defaultScopes.includes(sc.id) ? 'checked' : '' %>>
+              <span>
+                <strong><%= sc.label %> <span class="tag"><%= sc.id %></span></strong>
+                <small><%= sc.description %></small>
+              </span>
+            </label>
+          <% } %>
+        </div>
+      </div>
+
+      <div class="decide">
+        <button class="btn primary" type="submit">Create MCP key</button>
+      </div>
+    </form>
+  </div>
+</section>
+
+<section class="grid">
+  <div class="panel s12">
+    <div class="panel-head">
+      <h2>API keys</h2>
+      <span class="chip"><%= keys.length %> total</span>
+    </div>
+    <% if (!keys.length) { %>
+      <div class="empty">No MCP keys created yet. Create one above to connect Meta Muse, GrokBot, or T3 Code.</div>
+    <% } else { %>
+      <div class="mcp-table-wrap">
+        <table class="table">
+          <thead>
+            <tr>
+              <th>Name</th>
+              <th>Prefix</th>
+              <th>Spaces</th>
+              <th>Scopes</th>
+              <th>Status</th>
+              <th>Last used</th>
+              <th class="num">Calls</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            <% for (const k of keys) { %>
+              <tr>
+                <td><strong><%= k.name %></strong></td>
+                <td><code class="mcp-code"><%= k.key_prefix %></code></td>
+                <td>
+                  <div class="mcp-tags">
+                    <% for (const sp of k.spaces) { %>
+                      <span class="pill space-<%= sp %>"><%= sp === 'work' ? 'Work' : 'Personal' %></span>
+                    <% } %>
+                  </div>
+                </td>
+                <td>
+                  <div class="mcp-tags">
+                    <% for (const sc of k.scopes) { %><span class="tag"><%= sc %></span><% } %>
+                  </div>
+                </td>
+                <td>
+                  <span class="pill <%= k.status === 'revoked' ? 'neg' : k.status === 'paused' ? 'warn' : 'neutral' %>">
+                    <%= k.status === 'revoked' ? 'Revoked' : k.status === 'paused' ? 'Paused' : 'Active' %>
+                  </span>
+                </td>
+                <td><%= fmtIso(k.last_used_at) %></td>
+                <td class="num"><%= k.call_count %></td>
+                <td>
+                  <% if (k.status === 'revoked') { %>
+                    <span class="subline" style="margin:0;font-size:12px">Revoked <%= fmtIso(k.revoked_at) %></span>
+                  <% } else { %>
+                    <div class="mcp-key-acts">
+                      <form class="inline-form" method="post" action="/crm/mcp/keys/<%= encodeURIComponent(k.id) %>/<%= k.paused ? 'resume' : 'pause' %>">
+                        <button class="btn small" type="submit"><%= k.paused ? 'Resume' : 'Pause' %></button>
+                      </form>
+                      <details>
+                        <summary class="btn small">Edit</summary>
+                        <form class="mcp-edit-panel list" method="post" action="/crm/mcp/keys/<%= encodeURIComponent(k.id) %>/update">
+                          <div class="field">
+                            <label for="name-<%= k.id %>">Name</label>
+                            <input class="input" id="name-<%= k.id %>" name="name" type="text" required maxlength="80" value="<%= k.name %>">
+                          </div>
+                          <div class="mcp-spaces">
+                            <label class="mcp-check">
+                              <input type="checkbox" name="spaces" value="personal" <%= k.spaces.includes('personal') ? 'checked' : '' %>>
+                              <span><strong>Personal</strong></span>
+                            </label>
+                            <label class="mcp-check">
+                              <input type="checkbox" name="spaces" value="work" <%= k.spaces.includes('work') ? 'checked' : '' %>>
+                              <span><strong>Work</strong></span>
+                            </label>
+                          </div>
+                          <div class="mcp-checks">
+                            <% for (const sc of scopes) { %>
+                              <label class="mcp-check">
+                                <input type="checkbox" name="scopes" value="<%= sc.id %>" <%= k.scopes.includes(sc.id) ? 'checked' : '' %>>
+                                <span><strong><%= sc.label %></strong> <span class="tag"><%= sc.id %></span></span>
+                              </label>
+                            <% } %>
+                          </div>
+                          <div class="decide"><button class="btn small primary" type="submit">Save changes</button></div>
+                        </form>
+                      </details>
+                      <details class="del">
+                        <summary class="link-btn">Revoke</summary>
+                        <form class="inline-form" method="post" action="/crm/mcp/keys/<%= encodeURIComponent(k.id) %>/revoke">
+                          <button class="btn small" type="submit">Confirm revoke</button>
+                        </form>
+                      </details>
+                    </div>
+                  <% } %>
+                </td>
+              </tr>
+            <% } %>
+          </tbody>
+        </table>
+      </div>
+    <% } %>
+  </div>
+</section>
+
+<section class="grid">
+  <div class="panel s12">
+    <div class="panel-head">
+      <h2>Recent audit log</h2>
+      <span class="chip">Last <%= audit.length %> calls · no secrets or arguments stored</span>
+    </div>
+    <% if (!audit.length) { %>
+      <div class="empty">No MCP tool calls logged yet.</div>
+    <% } else { %>
+      <div class="mcp-table-wrap">
+        <table class="table">
+          <thead>
+            <tr>
+              <th>Time</th>
+              <th>Key</th>
+              <th>Tool</th>
+              <th>Space</th>
+              <th>Result</th>
+              <th class="num">Duration</th>
+            </tr>
+          </thead>
+          <tbody>
+            <% for (const row of audit) { %>
+              <tr>
+                <td><%= fmtIso(row.created_at) %></td>
+                <td><%= row.key_name || '—' %></td>
+                <td><code class="mcp-code"><%= row.tool_name %></code></td>
+                <td>
+                  <% if (row.space) { %>
+                    <span class="pill space-<%= row.space %>"><%= row.space === 'work' ? 'Work' : 'Personal' %></span>
+                  <% } else { %>—<% } %>
+                </td>
+                <td>
+                  <% if (row.ok) { %>
+                    <span class="pill neutral">OK</span>
+                  <% } else { %>
+                    <span class="pill neg"><%= row.error_code || 'error' %></span>
+                  <% } %>
+                </td>
+                <td class="num"><%= row.duration_ms %> ms</td>
+              </tr>
+            <% } %>
+          </tbody>
+        </table>
+      </div>
+    <% } %>
+  </div>
+</section>
+<%- include('_bottom') %>

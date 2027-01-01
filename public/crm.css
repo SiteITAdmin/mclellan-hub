@@ -1681,3 +1681,25 @@ body.crm-app .chip-item {
 .quality-card .form-row:not(:first-child) { margin-top: 14px; }
 .quality-card summary, .quality-details summary { font-size: 14px; cursor: pointer; color: var(--muted); }
 .quality-page > .first { margin-top: 18px; }
+
+/* ── MCP Connectors (/crm/mcp) ─────────────────────────────────────────── */
+.mcp-checks { display: grid; gap: 8px; }
+.mcp-check {
+  display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px;
+  border: 1px solid var(--row-edge); border-radius: var(--radius-row); background: var(--row); cursor: pointer;
+}
+.mcp-check input[type="checkbox"] { margin: 3px 0 0; width: 16px; height: 16px; accent-color: var(--accent); flex: none; }
+.mcp-check strong { display: block; font-size: 14px; line-height: 20px; }
+.mcp-check small { display: block; font-size: 12px; line-height: 17px; color: var(--muted); }
+.mcp-spaces { display: flex; flex-wrap: wrap; gap: 8px; }
+.mcp-spaces .mcp-check { flex: 1 1 140px; align-items: center; }
+.mcp-spaces .mcp-check input[type="checkbox"] { margin-top: 0; }
+.mcp-code { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 13px; }
+.mcp-tags { display: flex; flex-wrap: wrap; gap: 4px; }
+.mcp-key-acts { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.mcp-edit-panel { margin-top: 10px; padding: 12px 14px; border: 1px solid var(--row-edge); border-radius: var(--radius-row); background: var(--ground); }
+.mcp-table-wrap { overflow-x: auto; }
+.mcp-snippet { margin-top: 12px; }
+.mcp-snippet textarea { min-height: 132px; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 13px; line-height: 19px; }
+.mcp-copy-row { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
+.mcp-copy-status { font-size: 13px; color: var(--muted); }

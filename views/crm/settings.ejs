@@ -47,6 +47,11 @@
         <div class="main"><div class="what">Push notifications</div><div class="meta">Alerts for meeting prep and urgent reminders</div></div>
         <div class="end"><span class="pill neutral"><%= notifications.devices %> <%= notifications.devices === 1 ? 'device' : 'devices' %></span></div>
       </a>
+      <a class="rowcard" href="/crm/mcp">
+        <span class="kind-icon" aria-hidden="true"><%- icon.mcp %></span>
+        <div class="main"><div class="what">MCP Connectors</div><div class="meta">Scoped Streamable HTTP API keys for Meta Muse, GrokBot, and T3 Code</div></div>
+        <div class="end"><span class="pill <%= mcp.paused ? 'neg' : 'neutral' %>"><%= mcp.paused ? 'Paused' : `${mcp.active} ${mcp.active === 1 ? 'active key' : 'active keys'}` %></span></div>
+      </a>
     </div>
   </div>
 </section>

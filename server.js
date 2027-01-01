@@ -19,6 +19,7 @@ const homeRouter = require('./routes/home');
 const modelsRouter = require('./routes/models');
 const whatsappCaptureRouter = require('./routes/whatsapp-capture');
 const museWhatsappRouter = require('./routes/muse-whatsapp');
+const mcpRouter = require('./routes/mcp');
 const krispCaptureRouter = require('./routes/krisp-capture');
 const imessageCaptureRouter = require('./routes/imessage-capture');
 const { processJobs, seedJobs } = require('./lib/jobs');
@@ -63,7 +64,14 @@ app.use((req, res, next) => {
   next();
 });
 app.use(express.static(path.join(__dirname, 'public'), { maxAge: isProduction ? '5m' : 0 }));
-app.use(express.json({ limit: '10mb' }));
+// /api/mcp handles its own auth, rate-limit, and 256 KB JSON body parser before
+// any request body is parsed, so skip the global 10 MB JSON parser for it.
+const globalJsonParser = express.json({ limit: '10mb' });
+app.use((req, res, next) => {
+  if (mcpRouter.isMcpPath(req.path)) return next();
+  return globalJsonParser(req, res, next);
+});
+app.use(mcpRouter.mcpJsonErrorHandler);
 app.use((err, req, res, next) => {
   if (req.path.startsWith('/api/crm/muse/') && err.status >= 400 && err.status < 500) {
     return res.set('Cache-Control', 'private, no-store').status(err.status).json({ error: 'Invalid request body' });
@@ -73,7 +81,11 @@ app.use((err, req, res, next) => {
   }
   next(err);
 });
-app.use(express.urlencoded({ extended: true, limit: '10mb' }));
+const globalUrlEncodedParser = express.urlencoded({ extended: true, limit: '10mb' });
+app.use((req, res, next) => {
+  if (mcpRouter.isMcpPath(req.path)) return next();
+  return globalUrlEncodedParser(req, res, next);
+});
 
 app.use(session({
   store: new BetterSqliteSessionStore(),
@@ -118,6 +130,7 @@ function portfolioHost(req, res, next, user) {
     if (req.path.startsWith('/api/crm/imessage/')) return imessageCaptureRouter(req, res, next);
     if (req.path.startsWith('/api/crm/whatsapp/')) return whatsappCaptureRouter(req, res, next);
     if (req.path.startsWith('/api/crm/muse/')) return museWhatsappRouter(req, res, next);
+    if (req.path === '/api/mcp' || req.path === '/api/mcp/') return mcpRouter(req, res, next);
   }
   if (req.path.startsWith('/admin')) return adminRouter(req, res, next);
   return portfolioRouter(req, res, next);
